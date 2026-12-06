@@ -195,40 +195,8 @@ jobs:
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_DEPLOY_TOKEN }}
 
-  changelog:
-    name: Generate Changelog
-    runs-on: ubuntu-latest
-    if: github.event_name == 'push' && github.ref_name == 'main'
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-
-      - name: Install git-cliff
-        run: |
-          {
-            curl -sLO https://github.com/orhun/git-cliff/releases/download/v2.6.0/git-cliff-2.6.0-x86_64-unknown-linux-gnu.tar.gz
-            curl -sLO https://github.com/orhun/git-cliff/releases/download/v2.6.0/git-cliff-2.6.0-x86_64-unknown-linux-gnu.tar.gz.sha512
-            echo "$(cat git-cliff-2.6.0-x86_64-unknown-linux-gnu.tar.gz.sha512 | cut -d' ' -f1)  git-cliff-2.6.0-x86_64-unknown-linux-gnu.tar.gz" | sha512sum -c -
-            sudo tar -xzf git-cliff-2.6.0-x86_64-unknown-linux-gnu.tar.gz --strip-components=1 -C /usr/local/bin
-            rm -f git-cliff-2.6.0-x86_64-unknown-linux-gnu.tar.gz git-cliff-2.6.0-x86_64-unknown-linux-gnu.tar.gz.sha512
-          } || cargo install git-cliff@2.6.0
-
-      - name: Generate changelog
-        run: git-cliff --config cliff.toml --output CHANGELOG.md
-
-      - name: Commit and push changelog
-        run: |
-          VERSION=$(node -p "require('./package.json').version")
-          git config user.name "GitHub Actions"
-          git config user.email "actions@github.com"
-          git add CHANGELOG.md
-          git diff --staged --quiet || git commit -m "docs: update changelog for v${VERSION} [skip changelog]"
-          git rev-parse --verify --quiet refs/tags/v${VERSION} || git tag v${VERSION}
-          git push origin main
-          git push origin v${VERSION}
+  # Release tagging is handled by .github/workflows/release-tag.yml after the
+  # release PR merges. CI never commits to main.
 
   # POST-DEPLOYMENT NOTIFICATIONS
   notify-pr-deployments:

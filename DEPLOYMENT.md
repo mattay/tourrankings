@@ -120,15 +120,31 @@ fly apps create tourrankings
 fly volumes create data_volume --size 1 --region syd --app tourrankings
 ```
 
-**Deploy**:
+**Release**:
+1. Cut `release/vX.Y.Z` from the current cycle/cooldown branch.
+2. Bump `package.json` and update `CHANGELOG.md` in that branch.
+3. Open the release PR into `main`; required checks must pass.
+4. Merge the release PR. `.github/workflows/release-tag.yml` creates and
+   pushes `v<package.json version>` on the merge commit. It never commits to
+   `main`.
+5. Production deploys from the merged `main` commit.
+
+Dry-run the tag workflow without pushing:
+
 ```bash
-# Deploy from main branch only (per development-guidelines.md)
+gh workflow run release-tag.yml --ref cycle-4 \
+  -f version=1.4.0-test -f dry_run=true
+```
+
+The workflow uses `GITHUB_TOKEN` with `contents: write`. No tag protection
+rules currently exist; if tag protection is added, switch to a GitHub App
+token rather than weakening the rule.
+
+Manual production deploy (emergency use only):
+
+```bash
 git checkout main
 fly deploy --config fly.prod.toml
-
-# Tag the release (major stays 1; cycle is the minor version)
-git tag v1.{cycle}.{patch}
-git push origin v1.{cycle}.{patch}
 ```
 
 **Features**:
@@ -186,7 +202,8 @@ This produces a timestamped tarball (`tourrankings-<env>-backup-<timestamp>.tar.
 - [ ] Tested on Fly.io dev environment
 - [ ] Performance impact assessed
 - [ ] Rollback plan prepared
-- [ ] Create git tag after successful deploy
+- [ ] Release PR includes the `package.json` bump and `CHANGELOG.md`
+- [ ] Release tag workflow created `v<version>` after merge
 
 ## Environment Variables
 

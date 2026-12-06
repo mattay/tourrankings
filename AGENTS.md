@@ -234,12 +234,14 @@ The following branches are protected on GitHub and **must be updated through pul
 - `cycle-*`
 - `cooldown-*`
 
-These branches also require status checks to pass before merging. For release work, open a PR from a release branch; do not attempt to push release commits or tags directly.
+These branches also require status checks to pass before merging. For release work, open a PR from a release branch; do not attempt to push release commits or tags directly. Tag pushes are performed by `.github/workflows/release-tag.yml` with its `contents: write` permission.
 
 ### Merge Strategy
 
 - **Bet → Cycle**: Merge commit with descriptive message
-- **Cycle → Main**: Always merge commit, tag with `v1.{cycle}.0`
+- **Cycle → Main**: Always merge commit. The release PR carries the version
+  bump and changelog; `.github/workflows/release-tag.yml` tags the merge commit
+  with `v<package.json version>`.
 - **Hotfixes**: Create bugfix/ branch, merge to main, then merge to current cycle
 
 ### Git Best Practices
@@ -293,7 +295,11 @@ Agent-created worktrees for issues use plain names without `_`.
 To add a new worktree for an issue, create it as a sibling of the current
 worktree directory, branching from the current release branch. The
 default branch on GitHub (`origin/HEAD`) always points to the current
-cycle or cooldown branch, so agents can resolve it programmatically:
+cycle or cooldown branch, so agents can resolve it programmatically.
+
+`scripts/shapeup.sh` sets it at each transition (`start-cycle`,
+`end-cycle`, `start-cooldown`, and `ship`). Dependabot follows the default
+branch because its config has no `target-branch`.
 
 ```bash
 # From any existing worktree (e.g., ../_cooldown/)

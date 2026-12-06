@@ -12,9 +12,7 @@ import {
   ClassificationYouth,
 } from "../../models";
 import { logError, logOut } from "@utils/logging";
-import { watch } from "fs";
-import { join, dirname } from "path";
-
+import { watch, existsSync, mkdirSync, statSync, lstatSync } from "fs";
 /**
  * Classes
  * @typedef {import('../../models/@types/races').RaceModel} RaceData
@@ -107,7 +105,48 @@ class DataService {
     this._initializing = true;
 
     try {
-      // ... existing initialization code ...
+      // Ensure data directory exists before any async operations.
+      // In production this is a normal directory. Symlinks are only expected
+      // in local development; a broken symlink is treated as a configuration
+      // error and reported clearly.
+      const dataDir = this.options.dataDir;
+
+      if (!existsSync(dataDir)) {
+        let isBrokenSymlink = false;
+        try {
+          const linkStats = lstatSync(dataDir);
+          isBrokenSymlink = linkStats.isSymbolicLink();
+        } catch (err) {
+          if (err.code !== "ENOENT") {
+            throw err;
+          }
+        }
+
+        if (isBrokenSymlink) {
+          throw Object.assign(
+            new Error(
+              `${dataDir} is a symlink pointing to a missing target. ` +
+                `Fix the symlink or create its target before starting the service.`,
+            ),
+            { statusCode: 500 },
+          );
+        }
+
+        logOut(
+          this.constructor.name,
+          `Creating missing data directory ${dataDir}`,
+        );
+        mkdirSync(dataDir, { recursive: true });
+      } else {
+        const dataDirStats = statSync(dataDir);
+        if (!dataDirStats.isDirectory()) {
+          throw Object.assign(
+            new Error(`${dataDir} exists but is not a directory`),
+            { statusCode: 500 },
+          );
+        }
+      }
+
       // Load all data models concurrently
       const loaded = await Promise.allSettled([
         this.races.read(),
@@ -468,6 +507,7 @@ class DataService {
             ...raceRider,
             surname: rider.surname,
             firstNames: rider.firstNames,
+            flag: rider.flag,
           });
         }
         return ridersList;

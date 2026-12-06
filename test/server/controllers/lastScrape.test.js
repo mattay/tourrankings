@@ -1,12 +1,22 @@
-import { describe, expect, it } from "bun:test";
+import { beforeAll, describe, expect, it, mock } from "bun:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { statusOfLastScrape } from "../../../src/server/controllers/health/last-scrape.js";
+
+let statusOfLastScrape;
 
 const COMPLETED_HEARTBEAT = "last-scrape.txt";
 const STARTED_HEARTBEAT = "last-scrape-started.txt";
 const THRESHOLD_MS = 60_000;
+
+beforeAll(async () => {
+  // Other test files mock the health controller's module. Restore the real
+  // modules before importing the implementation under test.
+  mock.restore();
+  ({ statusOfLastScrape } = await import(
+    "../../../src/server/controllers/health/last-scrape.js"
+  ));
+});
 
 async function withHeartbeatDir(run) {
   const dir = await fs.mkdtemp(

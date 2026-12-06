@@ -210,22 +210,33 @@ async function watchBuild() {
 
   /** @type {import("fs").FSWatcher[]} */
   const watchers = WATCH_PATHS.map((watchPath) => {
-    return watch(watchPath, { recursive: true }, (_eventType, filename) => {
-      // Ignore hidden files and common noise (e.g. .DS_Store, editor swap files).
-      if (!filename || filename.startsWith(".") || filename.includes("/.")) {
-        return;
-      }
-      rebuild();
+    const watcher = watch(
+      watchPath,
+      { recursive: true },
+      (_eventType, filename) => {
+        // Ignore hidden files and common noise (e.g. .DS_Store, editor swap files).
+        if (!filename || filename.startsWith(".") || filename.includes("/.")) {
+          return;
+        }
+        rebuild();
+      },
+    );
+    watcher.on("error", (error) => {
+      console.error(`✗ Watcher failed for ${watchPath}:`, error);
     });
+    return watcher;
   });
 
-  // Keep the process alive until interrupted.
+  // Keep the process alive until interrupted. Docker stops containers with
+  // SIGTERM, while local terminals usually send SIGINT.
   await new Promise((resolve) => {
-    process.once("SIGINT", () => {
+    const shutdown = () => {
       console.warn("\nStopping watcher...");
       watchers.forEach((watcher) => watcher.close());
       resolve(undefined);
-    });
+    };
+    process.once("SIGINT", shutdown);
+    process.once("SIGTERM", shutdown);
   });
 }
 

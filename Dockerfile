@@ -3,7 +3,7 @@
 # Purpose: Optimized, secure production deployment
 
 # Pinned 2026-06-17. Update only after building and testing locally.
-FROM oven/bun:1@sha256:e10577f0db68676a7024391c6e5cb4b879ebd17188ab750cf10024a6d700e5c4 AS builder
+FROM oven/bun:1@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18 AS builder
 
 WORKDIR /tourRanking
 
@@ -32,7 +32,7 @@ RUN bun run build
 # ============================================
 # Production Stage
 # ============================================
-FROM oven/bun:1-slim@sha256:d56a2534ffd262e92c12fd3249d3924d296d97086da773f821d7d0477435ea04
+FROM oven/bun:1-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643
 
 WORKDIR /tourRanking
 

@@ -29,34 +29,6 @@ header {
   }
 }
 
-.breadcrumbs {
-  margin-top: 0.25rem;
-  font-size: 0.8125rem;
-  color: var(--color-text-secondary);
-
-  ol {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    list-style: none;
-  }
-
-  li {
-    display: inline-flex;
-    align-items: center;
-  }
-
-  li + li::before {
-    content: "/";
-    margin-right: 0.5rem;
-    color: var(--color-text-secondary);
-  }
-
-  [aria-current="page"] {
-    color: var(--color-text-secondary);
-  }
-}
-
 footer {
   padding: 1rem 4rem;
   font-size: 0.75rem;

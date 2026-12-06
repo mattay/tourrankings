@@ -23,12 +23,7 @@ router.get(
     }
 
     try {
-      const page = racePagePresenter(
-        content,
-        stage,
-        classification,
-        racePcsID,
-      );
+      const page = racePagePresenter(content, stage, classification);
       res.render("pages/race", page);
     } catch (error) {
       logError("Routes Race", "Unable to render race page", error);

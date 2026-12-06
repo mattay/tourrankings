@@ -507,6 +507,7 @@ class DataService {
             ...raceRider,
             surname: rider.surname,
             firstNames: rider.firstNames,
+            flag: rider.flag,
           });
         }
         return ridersList;

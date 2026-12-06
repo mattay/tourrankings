@@ -15,12 +15,14 @@ import { logError } from "@utils/logging";
 const DEFAULT_THRESHOLD_MS = 2 * 60 * 60 * 1000; // 2 hours
 
 /**
- * Checks whether the scraper cron has run recently by reading its heartbeat file.
+ * Checks whether the scraper cron has completed recently by reading its
+ * completion heartbeat. The scraper writes "started" to a separate file, so a
+ * run that dies before completion cannot refresh this timestamp.
  *
  * @returns {Promise<LastScrapeCheckResult>}
- *   - `"healthy"`   — heartbeat exists and is within the threshold
- *   - `"unhealthy"` — heartbeat exists but is older than the threshold
- *   - `"error"`     — heartbeat is missing or unreadable
+ *   - `"healthy"`   — a completed heartbeat exists and is within the threshold
+ *   - `"unhealthy"` — the heartbeat is stale, or does not record completion
+ *   - `"error"`     — the heartbeat is missing or unreadable
  */
 export async function statusOfLastScrape() {
   const logDir = process.env.LOG_DIR || "/tourRanking/data/logs";
@@ -29,11 +31,15 @@ export async function statusOfLastScrape() {
   try {
     const content = await fs.readFile(heartbeatPath, "utf8");
     const firstLine = content.split("\n")[0];
-    const timestamp = firstLine.split(" ")[0];
+    const [timestamp, label] = firstLine.trim().split(/\s+/);
     const lastRunAt = new Date(timestamp);
 
     if (isNaN(lastRunAt.getTime())) {
       return { status: "error", lastRunAt: null };
+    }
+
+    if (label !== "completed") {
+      return { status: "unhealthy", lastRunAt: lastRunAt.toISOString() };
     }
 
     const ageMs = Date.now() - lastRunAt.getTime();

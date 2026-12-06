@@ -71,13 +71,19 @@ import path from "path";
  * Write a small heartbeat file so we can verify the cron job fired.
  * Contains only an ISO timestamp and a label — no PII.
  *
+ * "started" goes to its own file. Only "completed" updates the heartbeat the
+ * health check reads, so a run that starts and then fails cannot make the
+ * previous successful scrape look fresh.
+ *
  * @param {string} label - "started" or "completed"
  * @returns {void}
  */
 function writeHeartbeat(label) {
   try {
     const logDir = process.env.LOG_DIR || "/tourRanking/data/logs";
-    const heartbeatPath = path.join(logDir, "last-scrape.txt");
+    const heartbeatFile =
+      label === "completed" ? "last-scrape.txt" : "last-scrape-started.txt";
+    const heartbeatPath = path.join(logDir, heartbeatFile);
     fs.mkdirSync(logDir, { recursive: true });
     fs.writeFileSync(heartbeatPath, `${new Date().toISOString()} ${label}\n`);
   } catch (error) {

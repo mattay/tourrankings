@@ -1,9 +1,18 @@
 <header class="site-header">
     <div id="site--title"><a href="/">TourRankings</a></div>
-    <% if (typeof racePcsId !== 'undefined') { -%>
-        <a href="/<%= racePcsId %>/<%= year %>/<%= stageNumber %>/<%= stageRankings %>"><%= raceName %></a>
-        <a href="/<%= racePcsId %>/<%= year %>/<%= stageNumber %>/<%= stageRankings %>"><%= year %></a>
-        <a href="/<%= racePcsId %>/<%= year %>/<%= stageNumber %>/<%= stageRankings %>"><%= stageNumber %></a>
-        <a href="/<%= racePcsId %>/<%= year %>/<%= stageNumber %>/<%= stageRankings %>"><%= stageRankings %></a>
+    <% if (typeof breadcrumbs !== 'undefined' && breadcrumbs.length) { -%>
+        <nav class="breadcrumbs" aria-label="Breadcrumb">
+            <ol>
+                <% breadcrumbs.forEach((crumb, index) => { -%>
+                    <li>
+                        <% if (index === breadcrumbs.length - 1) { -%>
+                            <span aria-current="page"><%= crumb.label %></span>
+                        <% } else { -%>
+                            <a href="<%= crumb.href %>"><%= crumb.label %></a>
+                        <% } -%>
+                    </li>
+                <% }) -%>
+            </ol>
+        </nav>
     <% } -%>
 </header>

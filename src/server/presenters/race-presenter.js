@@ -8,14 +8,17 @@ import {
  * @param {import('@server/controllers/raceController').RaceContent} content
  * @param {number} [stage]
  * @param {string} [classification]
+ * @param {string} [racePcsID]
  * @returns {Object}
  */
 export function racePagePresenter(
   content,
   stage = null,
   classification = null,
+  racePcsID = null,
 ) {
   const keywords = ["cycling", "tour", "ranking", content.race?.raceName];
+  const displayedStage = content.stages[stage ?? content.stagesCompleted];
 
   const classifications = CLASSIFICATION_UI_OPTIONS.reduce(
     (results, option) => {
@@ -43,12 +46,45 @@ export function racePagePresenter(
     [],
   );
 
+  const race = content.race;
+  const breadcrumbs = [];
+
+  if (race && racePcsID) {
+    const raceHref = `/race/${racePcsID}/${race.year}`;
+    const stageNumber = displayedStage?.stage;
+    const activeClassification = classifications.find((option) => option.active);
+
+    breadcrumbs.push(
+      { label: String(race.year), href: `/season/${race.year}` },
+      { label: race.raceName, href: raceHref },
+    );
+
+    if (Number.isInteger(stageNumber)) {
+      breadcrumbs.push({
+        label: stageNumber === 0 ? "Prologue" : `Stage ${stageNumber}`,
+        href: `${raceHref}/${stageNumber}`,
+      });
+
+      if (
+        classification &&
+        activeClassification &&
+        activeClassification.type !== CLASSIFICATION_TYPES.STAGE
+      ) {
+        breadcrumbs.push({
+          label: activeClassification.label,
+          href: `${raceHref}/${stageNumber}/${activeClassification.type}`,
+        });
+      }
+    }
+  }
+
   return {
     title: "Tour Rankings",
     description: "A web application for tracking and ranking tours.",
     keywords,
     race: content.race,
-    stage: content.stages[stage ?? content.stagesCompleted],
+    stage: displayedStage,
     classifications,
+    breadcrumbs,
   };
 }

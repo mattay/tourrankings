@@ -28,7 +28,7 @@ import {
  * @property {import('@server/controllers/health').FilesystemCheckStatus}   checks.filesystem
  * @property {import('@server/controllers/health').MemoryCheckStatus}       checks.memory
  * @property {import('@server/controllers/health').LastScrapeCheckStatus}   checks.lastScrape
- * @property {string|null}         lastScrapeAt  - ISO timestamp of the last scraper heartbeat, or null
+ * @property {string|null}         lastScrapeAt  - ISO timestamp of the last completed scrape, or null
  * @property {string}              responseTime  - Total time taken to run all checks (e.g. `"12ms"`)
  */
 

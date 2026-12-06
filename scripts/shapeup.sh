@@ -43,6 +43,21 @@ fetch_branch() {
     git ls-remote --quiet --heads origin "$branch_name" &>/dev/null && git fetch --quiet origin "$branch_name":"$branch_name"
 }
 
+set_default_branch() {
+    local branch_name="$1"
+    if ! command -v gh >/dev/null 2>&1; then
+        echo -e "${YELLOW}Warning: gh CLI not found; set the GitHub default branch to ${branch_name} manually.${NC}" >&2
+        return 0
+    fi
+
+    if gh repo edit --default-branch "$branch_name" >/dev/null; then
+        git remote set-head origin --auto >/dev/null 2>&1 || true
+        echo -e "${GREEN}Default branch set to ${branch_name}.${NC}"
+    else
+        echo -e "${YELLOW}Warning: could not set default branch to ${branch_name}.${NC}" >&2
+    fi
+}
+
 start_cycle() {
     local cycle_num="$1"
     if [[ ! "$cycle_num" =~ ^[0-9]+$ ]]; then
@@ -71,6 +86,7 @@ start_cycle() {
     git pull origin main
     git checkout -b "$branch_name"
     git push -u origin "$branch_name"
+    set_default_branch "$branch_name"
 
     echo -e "${GREEN}Cycle ${cycle_num} started!${NC}"
     echo -e "${YELLOW}Next steps:${NC}"
@@ -115,6 +131,7 @@ end_cycle() {
         git checkout -b "$cooldown_branch"
         git push -u origin "$cooldown_branch"
     fi
+    set_default_branch "$cooldown_branch"
 
     echo -e "${GREEN}Cooldown ${cycle_num} started!${NC}"
     echo -e "${YELLOW}Cooldown phase (2 weeks):${NC}"
@@ -143,6 +160,7 @@ start_cooldown() {
         git checkout -b "$cooldown_branch"
         git push -u origin "$cooldown_branch"
     fi
+    set_default_branch "$cooldown_branch"
 
     echo -e "${GREEN}Cooldown ${cycle_num} ready!${NC}"
 }
@@ -195,6 +213,7 @@ ship_to_production() {
     fi
 
     git push origin main
+    set_default_branch main
 
     echo -e "${GREEN}Cycle ${cycle_num} shipped to production!${NC}"
     echo -e "${YELLOW}Post-ship cleanup:${NC}"

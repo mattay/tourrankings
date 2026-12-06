@@ -1,24 +1,12 @@
-import { beforeAll, describe, expect, it, jest, mock } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-
-mock.module("@utils/logging", () => ({
-  logOut: jest.fn(),
-  logError: jest.fn(),
-}));
-
-let statusOfLastScrape;
+import { statusOfLastScrape } from "../../../src/server/controllers/health/last-scrape.js";
 
 const COMPLETED_HEARTBEAT = "last-scrape.txt";
 const STARTED_HEARTBEAT = "last-scrape-started.txt";
 const THRESHOLD_MS = 60_000;
-
-beforeAll(async () => {
-  ({ statusOfLastScrape } = await import(
-    "@server/controllers/health/last-scrape"
-  ));
-});
 
 async function withHeartbeatDir(run) {
   const dir = await fs.mkdtemp(

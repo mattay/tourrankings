@@ -293,7 +293,11 @@ Agent-created worktrees for issues use plain names without `_`.
 To add a new worktree for an issue, create it as a sibling of the current
 worktree directory, branching from the current release branch. The
 default branch on GitHub (`origin/HEAD`) always points to the current
-cycle or cooldown branch, so agents can resolve it programmatically:
+cycle or cooldown branch, so agents can resolve it programmatically.
+
+`scripts/shapeup.sh` sets it at each transition (`start-cycle`,
+`end-cycle`, `start-cooldown`, and `ship`). Dependabot follows the default
+branch because its config has no `target-branch`.
 
 ```bash
 # From any existing worktree (e.g., ../_cooldown/)

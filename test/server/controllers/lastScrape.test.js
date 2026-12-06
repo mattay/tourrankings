@@ -19,8 +19,9 @@ mock.module("@utils/logging", () => ({
 
 let statusOfLastScrape;
 let tempDir;
-let originalLogDir;
-let originalThreshold;
+
+const readStatus = () =>
+  statusOfLastScrape({ logDir: tempDir, thresholdMs: 60_000 });
 
 const COMPLETED_HEARTBEAT = "last-scrape.txt";
 const STARTED_HEARTBEAT = "last-scrape-started.txt";
@@ -40,22 +41,9 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "tourrankings-heartbeat-"));
-  originalLogDir = process.env.LOG_DIR;
-  originalThreshold = process.env.SCRAPER_HEARTBEAT_THRESHOLD_MS;
-  process.env.LOG_DIR = tempDir;
-  process.env.SCRAPER_HEARTBEAT_THRESHOLD_MS = "60000";
 });
 
 afterEach(async () => {
-  if (originalLogDir === undefined) delete process.env.LOG_DIR;
-  else process.env.LOG_DIR = originalLogDir;
-
-  if (originalThreshold === undefined) {
-    delete process.env.SCRAPER_HEARTBEAT_THRESHOLD_MS;
-  } else {
-    process.env.SCRAPER_HEARTBEAT_THRESHOLD_MS = originalThreshold;
-  }
-
   await fs.rm(tempDir, { recursive: true, force: true });
 });
 
@@ -63,7 +51,7 @@ describe("statusOfLastScrape", () => {
   it("reports healthy for a recent completed heartbeat", async () => {
     await writeHeartbeat(COMPLETED_HEARTBEAT, "completed");
 
-    const result = await statusOfLastScrape();
+    const result = await readStatus();
 
     expect(result.status).toBe("healthy");
     expect(result.lastRunAt).not.toBeNull();
@@ -76,7 +64,7 @@ describe("statusOfLastScrape", () => {
       new Date(Date.now() - 120_000),
     );
 
-    const result = await statusOfLastScrape();
+    const result = await readStatus();
 
     expect(result.status).toBe("unhealthy");
   });
@@ -84,7 +72,7 @@ describe("statusOfLastScrape", () => {
   it("does not treat a started marker as a completed scrape", async () => {
     await writeHeartbeat(COMPLETED_HEARTBEAT, "started");
 
-    const result = await statusOfLastScrape();
+    const result = await readStatus();
 
     expect(result.status).toBe("unhealthy");
   });
@@ -97,7 +85,7 @@ describe("statusOfLastScrape", () => {
     );
     await writeHeartbeat(STARTED_HEARTBEAT, "started", new Date());
 
-    const result = await statusOfLastScrape();
+    const result = await readStatus();
 
     expect(result.status).toBe("unhealthy");
   });
@@ -105,7 +93,7 @@ describe("statusOfLastScrape", () => {
   it("reports an error when the completion heartbeat is missing", async () => {
     await writeHeartbeat(STARTED_HEARTBEAT, "started");
 
-    const result = await statusOfLastScrape();
+    const result = await readStatus();
 
     expect(result.status).toBe("error");
     expect(result.lastRunAt).toBeNull();
@@ -117,7 +105,7 @@ describe("statusOfLastScrape", () => {
       "not-a-date completed\n",
     );
 
-    const result = await statusOfLastScrape();
+    const result = await readStatus();
 
     expect(result.status).toBe("error");
     expect(result.lastRunAt).toBeNull();

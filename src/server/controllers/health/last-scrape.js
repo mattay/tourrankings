@@ -19,13 +19,17 @@ const DEFAULT_THRESHOLD_MS = 2 * 60 * 60 * 1000; // 2 hours
  * completion heartbeat. The scraper writes "started" to a separate file, so a
  * run that dies before completion cannot refresh this timestamp.
  *
+ * @param {Object} [options]
+ * @param {string} [options.logDir] - Override the heartbeat directory (tests).
+ * @param {number} [options.thresholdMs] - Override the freshness threshold (tests).
  * @returns {Promise<LastScrapeCheckResult>}
  *   - `"healthy"`   — a completed heartbeat exists and is within the threshold
  *   - `"unhealthy"` — the heartbeat is stale, or does not record completion
  *   - `"error"`     — the heartbeat is missing or unreadable
  */
-export async function statusOfLastScrape() {
-  const logDir = process.env.LOG_DIR || "/tourRanking/data/logs";
+export async function statusOfLastScrape(options = {}) {
+  const logDir =
+    options.logDir ?? process.env.LOG_DIR ?? "/tourRanking/data/logs";
   const heartbeatPath = path.join(logDir, "last-scrape.txt");
 
   try {
@@ -44,8 +48,9 @@ export async function statusOfLastScrape() {
 
     const ageMs = Date.now() - lastRunAt.getTime();
     const thresholdMs =
-      parseInt(process.env.SCRAPER_HEARTBEAT_THRESHOLD_MS, 10) ||
-      DEFAULT_THRESHOLD_MS;
+      options.thresholdMs ??
+      (parseInt(process.env.SCRAPER_HEARTBEAT_THRESHOLD_MS, 10) ||
+        DEFAULT_THRESHOLD_MS);
     const status = ageMs <= thresholdMs ? "healthy" : "unhealthy";
 
     return { status, lastRunAt: lastRunAt.toISOString() };

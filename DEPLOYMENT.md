@@ -204,6 +204,8 @@ This produces a timestamped tarball (`tourrankings-<env>-backup-<timestamp>.tar.
 - [ ] Rollback plan prepared
 - [ ] Release PR includes the `package.json` bump and `CHANGELOG.md`
 - [ ] Release tag workflow created `v<version>` after merge
+- [ ] Confirm the new season calendar is published and the first race is visible on ProCyclingStats
+- [ ] For multi-year backfills, set `START_SEASON`/`--season`; no `SEASON` change is needed for normal scraping
 
 ## Environment Variables
 
@@ -216,6 +218,23 @@ This produces a timestamped tarball (`tourrankings-<env>-backup-<timestamp>.tar.
 - `NODE_OPTIONS`: Memory allocation
 - `PORT`: Server port (8080)
 - `DATA_DIR`: CSV storage location
+
+### Season (`SEASON` / `START_SEASON`)
+
+The scraper processes the current calendar year by default. From 1 January
+2027, a normal run processes 2027 automatically; no `SEASON` Fly secret is
+needed for the January Tour Down Under.
+
+`START_SEASON` (or the CLI flag `--season YEAR`) is only for explicit
+multi-year backfills: scraping runs from that start year through the current
+calendar year. Leave it unset for normal single-season scraping.
+
+`SEASON` only affects callers of `getSeason()` that do not pass an explicit
+year. The scraper's `main()` passes the year explicitly, so setting `SEASON`
+does not change which seasons it scrapes.
+
+Before relying on a new season, verify that its calendar is published and the
+first race is actually visible on ProCyclingStats.
 
 ## Cost Optimization
 

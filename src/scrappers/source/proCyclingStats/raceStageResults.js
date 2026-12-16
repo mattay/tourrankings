@@ -1,4 +1,4 @@
-import { fetchHtmlWithCache } from "@scrappers/html/fetch";
+import { fetchHtmlWithCache, HttpForbiddenError } from "@scrappers/html/fetch";
 import { getCacheTtl } from "@scrappers/html";
 import { CONFIG } from "@scrappers/html/config";
 import { htmlDOM } from "@scrappers/html/domParser";
@@ -689,6 +689,25 @@ export function climbLocation(label) {
 }
 
 /**
+ * Ensures a parsed results table exists before cleanup. Cleanup helpers sort
+ * or reduce the table and would otherwise fail with a TypeError.
+ *
+ * @param {unknown} table - Parsed table to validate
+ * @param {string} label - Human-readable table name for diagnostics
+ * @param {StageDetails} stageDetails - Stage being parsed
+ * @returns {Array<Object>} The validated table
+ * @throws {Error} When the table is missing or not an array
+ */
+function requireResultsTable(table, label, stageDetails) {
+  if (Array.isArray(table)) return table;
+
+  const stage = `${stageDetails?.year ?? "?"} stage ${stageDetails?.stage ?? "?"}`;
+  const message = `Missing or invalid ${label} results table for ${stageDetails?.stageUID ?? stage}`;
+  logError("PCS Stage Results", message, null, { stage });
+  throw new Error(message);
+}
+
+/**
  *
  * @param {Array<Object>} tables - The tables for the race.
  * @param {StageDetails} stageDetails - The details of the stage.
@@ -704,7 +723,11 @@ export function cleanUpStages(tables, stageDetails) {
     };
     if (Object.hasOwn(rankings, "general")) {
       stageRankings[classification] = cleanUpStageTable(
-        rankings["general"],
+        requireResultsTable(
+          rankings["general"],
+          `${classification} general`,
+          stageDetails,
+        ),
         additionalValues,
       );
     }
@@ -725,23 +748,39 @@ export function cleanUpStages(tables, stageDetails) {
       if (classification === "points") {
         stageRankings[`${classification}LocationContest`] =
           cleanUpPointsLocationContestTable(
-            rankings["today"]["results"],
+            requireResultsTable(
+              rankings["today"]["results"],
+              `${classification} today`,
+              stageDetails,
+            ),
             additionalValues,
           );
       } else if (classification === "mountains") {
         stageRankings[`${classification}LocationContest`] =
           cleanUpMountainLocationContestTable(
-            rankings["today"]["results"],
+            requireResultsTable(
+              rankings["today"]["results"],
+              `${classification} today`,
+              stageDetails,
+            ),
             additionalValues,
           );
       } else if (classification === "youth") {
         stageRankings[`${classification}Contest`] = cleanUpYouthContestTable(
-          rankings["today"]["results"],
+          requireResultsTable(
+            rankings["today"]["results"],
+            `${classification} today`,
+            stageDetails,
+          ),
           additionalValues,
         );
       } else if (classification === "teams") {
         stageRankings[`${classification}Contest`] = cleanUpTeamsContestTable(
-          rankings["today"]["results"],
+          requireResultsTable(
+            rankings["today"]["results"],
+            `${classification} today`,
+            stageDetails,
+          ),
           additionalValues,
         );
       }
@@ -1174,6 +1213,21 @@ export function extractStageClassificationResultsFromHTML(
     stageDetails,
   );
 
+  // A valid stage page must contain at least one populated general table.
+  // TTT results are not parsed by this module, so skip that check for them.
+  if (stageDetails.stageType !== "TTT") {
+    const hasResults = Object.values(stageClassificationResults).some(
+      (rankings) =>
+        Array.isArray(rankings.general) && rankings.general.length > 0,
+    );
+    if (!hasResults) {
+      const stage = `${stageDetails?.year ?? "?"} stage ${stageDetails?.stage ?? "?"}`;
+      const message = `No results table found for ${stageDetails?.stageUID ?? stage} - the stage may not have results yet`;
+      logError("PCS Stage Results", message, null, { stage });
+      throw new Error(message);
+    }
+  }
+
   const results = cleanUpStages(stageClassificationResults, stageDetails);
 
   return results;
@@ -1196,8 +1250,8 @@ function getStageResultsTtl(stageDetails) {
  * Scrape race stage results from ProCyclingStats
  * @param {string} race - Race name
  * @param {StageDetails} stageDetails - Stage details
- * @returns {Promise<StageResults|null>} Stage results or null on empty/invalid HTML
- * @throws {Error} Throws if network or parsing fails
+ * @returns {Promise<StageResults>} Stage results
+ * @throws {Error} Throws if the response is empty, results are missing or network/parsing fails
  */
 export async function scrapeRaceStageResults(race, stageDetails) {
   const urlStage =
@@ -1212,7 +1266,7 @@ export async function scrapeRaceStageResults(race, stageDetails) {
       await sleep(CONFIG.wait);
     }
 
-    if (!htmlContent?.html || htmlContent.html === "") {
+    if (!htmlContent?.html || htmlContent.html.trim() === "") {
       logError(
         "Scrape PCS - Stage Results",
         "Empty or invalid HTML response",
@@ -1220,7 +1274,7 @@ export async function scrapeRaceStageResults(race, stageDetails) {
         { url },
       );
 
-      return null;
+      throw new Error(`Empty or invalid HTML response for ${url}`);
     }
 
     return extractStageClassificationResultsFromHTML(
@@ -1228,7 +1282,15 @@ export async function scrapeRaceStageResults(race, stageDetails) {
       stageDetails,
     );
   } catch (exception) {
-    logError("PCS Stage Results", `Failed to process '${url}'`, exception);
+    if (exception instanceof HttpForbiddenError) {
+      logError(
+        "PCS Stage Results",
+        `PCS refused the request (HTTP 403) for '${url}' - stage results were not updated`,
+        exception,
+      );
+    } else {
+      logError("PCS Stage Results", `Failed to process '${url}'`, exception);
+    }
     throw exception;
   }
 }

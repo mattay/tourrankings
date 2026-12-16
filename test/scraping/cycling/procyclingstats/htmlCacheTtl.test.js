@@ -162,6 +162,37 @@ describe("HTML cache TTL", () => {
     expect(Object.keys(results).length).toBeGreaterThan(0);
   });
 
+  test("stage results refetch a stale page while the race is still running", async () => {
+    const race = `ttl-race-live-${Date.now()}`;
+    const year = new Date().getFullYear();
+    const stage = 1;
+    const stageDate = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
+    const raceEndDate = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
+    const cachePattern = `${race}-${year}-stage-${stage}`;
+    seedCache(cachePattern, stageHtml, 2 * 60 * 60 * 1000);
+    mockFetch(stageHtml);
+
+    const results = await scrapeRaceStageResults(
+      race,
+      {
+        stageUID: `${race}:${year}:${stage}`,
+        raceUID: race,
+        year,
+        date: stageDate,
+        stage,
+        stageType: "",
+      },
+      { raceEndDate },
+    );
+
+    expect(fetchCalls.length).toBe(1);
+    expect(Object.keys(results).length).toBeGreaterThan(0);
+  });
+
   test("stage results force-refresh a fresh cached page when requested", async () => {
     const race = `ttl-forced-${Date.now()}`;
     const year = 2019; // Final stage: normally the fresh cache would be reused

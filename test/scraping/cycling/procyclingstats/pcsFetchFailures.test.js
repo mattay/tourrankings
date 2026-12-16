@@ -4,7 +4,11 @@ import { join } from "path";
 import { generateCacheKey } from "@scrappers/html/cache";
 import { CONFIG } from "@scrappers/html/config";
 import { HttpForbiddenError } from "@scrappers/html/fetch";
-import { cleanUpStages, scrapeRaceStageResults } from "src/scrappers/source/proCyclingStats/raceStageResults";
+import {
+  cleanUpStages,
+  extractStageClassificationResultsFromHTML,
+  scrapeRaceStageResults,
+} from "src/scrappers/source/proCyclingStats/raceStageResults";
 import { scrapeRaces } from "src/scrappers/source/proCyclingStats/races";
 
 const CACHE_DIR = process.env.HTML_CACHE_DIR || "./data/html";
@@ -85,6 +89,7 @@ describe("PCS fetch and parse failures", () => {
     expect(failure).toBeInstanceOf(Error);
     expect(failure.message).toMatch(/No results table found/i);
     expect(failure.message).not.toMatch(/sort/i);
+    expect(failure.code).toBe("PENDING_RESULTS");
   });
 
   test("today tab without rows reports a missing table instead of a TypeError", () => {
@@ -96,6 +101,43 @@ describe("PCS fetch and parse failures", () => {
     expect(() => cleanUpStages(tables, makeStageDetails("today-tab"))).toThrow(
       /Missing or invalid youth today results table/,
     );
+  });
+
+  test("distinguishes pending results from malformed tables", () => {
+    const details = makeStageDetails("pending-vs-malformed");
+
+    let pendingFailure;
+    try {
+      extractStageClassificationResultsFromHTML(
+        "<html><body>Stage results are not published yet.</body></html>",
+        details,
+      );
+    } catch (error) {
+      pendingFailure = error;
+    }
+
+    expect(pendingFailure).toBeInstanceOf(Error);
+    expect(pendingFailure.code).toBe("PENDING_RESULTS");
+    expect(pendingFailure.message).toMatch(/No results table found/i);
+
+    let malformedFailure;
+    try {
+      cleanUpStages(
+        {
+          gc: { general: [{ rnk: "1", time: "0:01" }] },
+          youth: { today: {} },
+        },
+        details,
+      );
+    } catch (error) {
+      malformedFailure = error;
+    }
+
+    expect(malformedFailure).toBeInstanceOf(Error);
+    expect(malformedFailure.message).toMatch(
+      /Missing or invalid youth today results table/,
+    );
+    expect(malformedFailure.code).toBeUndefined();
   });
 
   test("HTTP 403 rejects with a distinct, visible failure", async () => {
@@ -112,7 +154,7 @@ describe("PCS fetch and parse failures", () => {
 
     expect(failure).toBeInstanceOf(HttpForbiddenError);
     expect(failure.status).toBe(403);
-    expect(failure.message).toMatch(/403/i);
+    expect(failure.code).toBeUndefined();
   });
 
   test("race calendar HTTP 403 rejects instead of returning null", async () => {

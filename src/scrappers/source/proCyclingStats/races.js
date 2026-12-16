@@ -28,6 +28,7 @@ import { sleep } from "@utils/utils";
  * Collects World Tour races for a given year
  * @param {Races} races - The Races collection to update
  * @param {number} year - The year of the races to collect
+ * @throws {Error} If scraping, parsing, or persisting the calendar fails
  */
 export async function collectWorldTourRaces(races, year) {
   const filter = {
@@ -54,11 +55,7 @@ export async function collectWorldTourRaces(races, year) {
       `  ${row.raceClass}\t${row.startDate} - ${row.endDate} \t${row.raceName}`,
     );
   }
-  try {
-    await races.update(tableRows);
-  } catch (error) {
-    logError("Scrape PCS - Races", "Failed to update races", error);
-  }
+  await races.update(tableRows);
 }
 
 /**

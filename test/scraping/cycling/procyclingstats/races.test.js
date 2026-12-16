@@ -1,6 +1,12 @@
-import { expect, test, describe, beforeAll, afterAll } from "bun:test";
+import { expect, test, describe, beforeAll, afterAll, afterEach } from "bun:test";
 import { rm } from "fs/promises";
-import { extractRacesFromHtml } from "src/scrappers/source/proCyclingStats/races";
+import { join } from "path";
+import { generateCacheKey } from "@scrappers/html/cache";
+import { CONFIG } from "@scrappers/html/config";
+import {
+  collectWorldTourRaces,
+  extractRacesFromHtml,
+} from "src/scrappers/source/proCyclingStats/races";
 import { Races } from "src/models/races";
 
 const TEST_DATA_DIR = process.env.TEST_DATA_DIR || "./temp/tests/";
@@ -81,3 +87,51 @@ describe.each(TEST_CASES_SEASON_RACES)(
     });
   },
 );
+
+describe("collectWorldTourRaces calendar write failures", () => {
+  const originalFetch = globalThis.fetch;
+  const originalWait = CONFIG.wait;
+  const CACHE_DIR = process.env.HTML_CACHE_DIR || "./data/html";
+  const seasonYear = 2026;
+  const cachePattern = `pcs-races-${seasonYear}-2_UWT`;
+  const cachePath = join(CACHE_DIR, `${generateCacheKey(cachePattern)}.html`);
+
+  beforeAll(async () => {
+    CONFIG.wait = 0;
+    await rm(cachePath, { force: true });
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  afterAll(async () => {
+    CONFIG.wait = originalWait;
+    await rm(cachePath, { force: true });
+  });
+
+  test("rejects when the calendar cannot be persisted", async () => {
+    const calendarHtml = await Bun.file(TEST_CASES_SEASON_RACES[0].html).text();
+    globalThis.fetch = async () =>
+      new Response(calendarHtml, {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+
+    const writeFailure = new Error("calendar write failed");
+    const races = {
+      update: async () => {
+        throw writeFailure;
+      },
+    };
+
+    let failure;
+    try {
+      await collectWorldTourRaces(races, seasonYear);
+    } catch (error) {
+      failure = error;
+    }
+
+    expect(failure).toBe(writeFailure);
+  });
+});

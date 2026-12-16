@@ -9,6 +9,7 @@ const STARTERS = 3;
 const originalEnv = {
   RESULTS_POLL_START_OFFSET: process.env.RESULTS_POLL_START_OFFSET,
   STAGE_GRACE_PERIOD: process.env.STAGE_GRACE_PERIOD,
+  SCRAPE_RECOVER_STALE: process.env.SCRAPE_RECOVER_STALE,
 };
 
 /**
@@ -98,6 +99,7 @@ function poll(options) {
 beforeEach(() => {
   process.env.RESULTS_POLL_START_OFFSET = "1";
   process.env.STAGE_GRACE_PERIOD = "1";
+  delete process.env.SCRAPE_RECOVER_STALE;
 });
 
 afterEach(() => {
@@ -148,6 +150,38 @@ describe("stagesWithoutResults", () => {
         stageDate: dateFromToday(5),
         endDate: dateFromToday(6),
         rankings: [],
+      }),
+    ).toEqual([]);
+  });
+
+  it("keeps a past-cutoff stage with no rankings ineligible without the recovery switch", () => {
+    expect(
+      poll({
+        stageDate: dateFromToday(-6),
+        endDate: dateFromToday(-5),
+        rankings: [],
+      }),
+    ).toEqual([]);
+  });
+
+  it("makes a past-cutoff stage with incomplete results eligible with SCRAPE_RECOVER_STALE", () => {
+    process.env.SCRAPE_RECOVER_STALE = "true";
+    expect(
+      poll({
+        stageDate: dateFromToday(-6),
+        endDate: dateFromToday(-5),
+        rankings: resultRows(1),
+      }),
+    ).toEqual([STAGE_UID]);
+  });
+
+  it("does not make a past-cutoff stage eligible with complete results even during recovery", () => {
+    process.env.SCRAPE_RECOVER_STALE = "true";
+    expect(
+      poll({
+        stageDate: dateFromToday(-6),
+        endDate: dateFromToday(-5),
+        rankings: resultRows(STARTERS),
       }),
     ).toEqual([]);
   });

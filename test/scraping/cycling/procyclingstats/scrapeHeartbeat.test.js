@@ -8,6 +8,7 @@ import { statusOfLastScrape } from "src/server/controllers/health/heartbeat";
 const YEAR = new Date().getFullYear();
 const RACE_UID = `test-race:${YEAR}`;
 const STAGE_UID = `${RACE_UID}:1`;
+const COMPLETED_HEARTBEAT = "last-scrape-completed.txt";
 
 const originalEnv = {
   LOG_DIR: process.env.LOG_DIR,
@@ -102,6 +103,24 @@ function run(scrapeStageResults, exitCodes) {
   });
 }
 
+/**
+ * Run the CLI with an injected heartbeat writer.
+ * @param {Function} heartbeat - Heartbeat writer override.
+ * @param {Array<number>} exitCodes - Receives requested exit codes.
+ * @returns {Promise<Object>} Scrape result.
+ */
+function runWithHeartbeat(heartbeat, exitCodes) {
+  return runCli({
+    parseCli: () => ({ startSeason: YEAR }),
+    createModels: makeModels,
+    scrapeStageResults: async () => ({
+      stage: [{ stageUID: STAGE_UID, rank: 1, bib: 1 }],
+    }),
+    heartbeat,
+    exit: (code) => exitCodes.push(code),
+  });
+}
+
 beforeEach(async () => {
   logDir = await fs.mkdtemp(path.join(os.tmpdir(), "tourrankings-scrape-"));
   process.env.LOG_DIR = logDir;
@@ -156,5 +175,58 @@ describe("scrape run heartbeat", () => {
       "utf8",
     );
     expect(heartbeat).toContain("completed");
+
+    const completed = await fs.readFile(
+      path.join(logDir, COMPLETED_HEARTBEAT),
+      "utf8",
+    );
+    expect(completed).toMatch(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z completed\n$/);
+  });
+
+  it("reports the last successful completion after a later failed run", async () => {
+    const exitCodes = [];
+    const successful = await run(
+      async () => ({ stage: [{ stageUID: STAGE_UID, rank: 1, bib: 1 }] }),
+      exitCodes,
+    );
+    expect(successful.failed).toBe(false);
+
+    const completedPath = path.join(logDir, COMPLETED_HEARTBEAT);
+    const completedAt = await fs.readFile(completedPath, "utf8");
+
+    const failed = await run(async () => {
+      throw new Error("table.sort is not a function");
+    }, exitCodes);
+    expect(failed.failed).toBe(true);
+
+    expect(await fs.readFile(completedPath, "utf8")).toBe(completedAt);
+    const statusFile = await fs.readFile(
+      path.join(logDir, "last-scrape.txt"),
+      "utf8",
+    );
+    expect(statusFile).toContain("failed");
+
+    const health = await statusOfLastScrape({ logDir });
+    expect(health.status).toBe("unhealthy");
+    expect(health.lastRunAt).toBe(completedAt.trim().split(/\s+/)[0]);
+  });
+
+  it("fails the run and exits non-zero when the terminal heartbeat write returns false", async () => {
+    const exitCodes = [];
+    const result = await runWithHeartbeat(() => false, exitCodes);
+
+    expect(result).toEqual({ failed: true, failures: 1 });
+    expect(exitCodes).toEqual([1]);
+  });
+
+  it("fails the run when the terminal heartbeat write throws", async () => {
+    const exitCodes = [];
+    const result = await runWithHeartbeat((label) => {
+      if (label === "started") return true;
+      throw new Error("disk full");
+    }, exitCodes);
+
+    expect(result).toEqual({ failed: true, failures: 1 });
+    expect(exitCodes).toEqual([1]);
   });
 });

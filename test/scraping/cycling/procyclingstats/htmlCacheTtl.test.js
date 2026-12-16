@@ -98,6 +98,28 @@ describe("HTML cache TTL", () => {
     expect(Date.now() - timestamp).toBeLessThan(60 * 1000);
   });
 
+  test("bypasses a fresh cached page when forceRefresh is set", async () => {
+    const cachePattern = `force-refresh-${Date.now()}`;
+    const url = "https://www.procyclingstats.com/test/force-refresh";
+    const filePath = seedCache(cachePattern, stageHtml, 60 * 1000);
+    mockFetch("<html>fresh network response</html>");
+
+    const result = await fetchHtmlWithCache(url, {
+      cachePattern,
+      ttl: 30 * 60 * 1000,
+      forceRefresh: true,
+    });
+
+    expect(result.fromCache).toBe(false);
+    expect(result.html).toBe("<html>fresh network response</html>");
+    expect(fetchCalls).toEqual([url]);
+
+    // The fresh response replaces the previously cached page.
+    const cached = readFileSync(filePath, "utf-8");
+    expect(stripCacheComment(cached)).toContain("fresh network response");
+    expect(stripCacheComment(cached)).not.toBe(stageHtml);
+  });
+
   test("stage results refetch a stale page while the stage is live", async () => {
     const race = `ttl-live-${Date.now()}`;
     const year = new Date().getFullYear();
@@ -137,6 +159,31 @@ describe("HTML cache TTL", () => {
     });
 
     expect(fetchCalls).toEqual([]);
+    expect(Object.keys(results).length).toBeGreaterThan(0);
+  });
+
+  test("stage results force-refresh a fresh cached page when requested", async () => {
+    const race = `ttl-forced-${Date.now()}`;
+    const year = 2019; // Final stage: normally the fresh cache would be reused
+    const stage = 1;
+    const cachePattern = `${race}-${year}-stage-${stage}`;
+    seedCache(cachePattern, stageHtml, 60 * 1000);
+    mockFetch(stageHtml);
+
+    const results = await scrapeRaceStageResults(
+      race,
+      {
+        stageUID: `${race}:${year}:${stage}`,
+        raceUID: race,
+        year,
+        date: `${year}-01-01`,
+        stage,
+        stageType: "",
+      },
+      { forceRefresh: true },
+    );
+
+    expect(fetchCalls.length).toBe(1);
     expect(Object.keys(results).length).toBeGreaterThan(0);
   });
 

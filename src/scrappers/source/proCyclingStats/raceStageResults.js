@@ -1250,10 +1250,11 @@ function getStageResultsTtl(stageDetails) {
  * Scrape race stage results from ProCyclingStats
  * @param {string} race - Race name
  * @param {StageDetails} stageDetails - Stage details
+ * @param {{ forceRefresh?: boolean }} [options] - Options for the scrape
  * @returns {Promise<StageResults>} Stage results
  * @throws {Error} Throws if the response is empty, results are missing or network/parsing fails
  */
-export async function scrapeRaceStageResults(race, stageDetails) {
+export async function scrapeRaceStageResults(race, stageDetails, options = {}) {
   const urlStage =
     stageDetails.stage === 0 ? "prologue" : `stage-${stageDetails.stage}`;
   const url = `https://www.procyclingstats.com/race/${race}/${stageDetails.year}/${urlStage}`;
@@ -1261,7 +1262,11 @@ export async function scrapeRaceStageResults(race, stageDetails) {
   const ttl = getStageResultsTtl(stageDetails);
 
   try {
-    const htmlContent = await fetchHtmlWithCache(url, { cachePattern, ttl });
+    const htmlContent = await fetchHtmlWithCache(url, {
+      cachePattern,
+      ttl,
+      forceRefresh: options.forceRefresh,
+    });
     if (!htmlContent.fromCache) {
       await sleep(CONFIG.wait);
     }

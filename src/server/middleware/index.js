@@ -3,7 +3,6 @@ import compression from "compression";
 import cookieParser from "cookie-parser";
 import crypto from "crypto";
 import setupSecurityMiddleware from "@server/middleware/security";
-import errorHandler from "@server/middleware/errorHandler";
 import sessionCookieMiddleware from "@server/middleware/sessionCookie";
 import { logOut } from "@utils/logging";
 import { logRequest } from "@server/logging";
@@ -96,6 +95,4 @@ export default function setupMiddleware(app) {
   // Apply security middleware (custom)
   setupSecurityMiddleware(app);
 
-  // Apply error handling middleware (should be the last middleware)
-  app.use(errorHandler);
 }

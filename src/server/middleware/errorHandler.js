@@ -1,11 +1,8 @@
-import config from "@server/config";
 import logger from "@server/utils/logger";
 
 /**
- * Central error handling middleware for Express.
- *
- * Logs the error and sends a formatted JSON response.
- * In production, hides error details from the client.
+ * Logs the error and sends a generic JSON response. Error details are never exposed to the
+ * client, including on public development deployments.
  *
  * @param {Error & { statusCode?: number }} err - The error object, optionally with a statusCode property.
  * @param {import('express').Request} req - Express request object.
@@ -22,7 +19,7 @@ export default function errorHandler(err, req, res, next) {
 
   res.status(statusCode).json({
     error: {
-      message: config.env === "production" ? "An error occurred" : err.message,
+      message: "An error occurred",
       status: statusCode,
     },
   });

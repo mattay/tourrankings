@@ -3,6 +3,7 @@ import { dirname, join } from "path";
 import { fileURLToPath } from "url";
 import config from "./config";
 import setupMiddleware from "@server/middleware";
+import errorHandler from "@server/middleware/errorHandler";
 import { htmlProcessorMiddleware } from "@server/middleware/htmlProcessor";
 import {
   routesAPI,
@@ -105,6 +106,9 @@ async function setupRoutes(app) {
         message: `The page ${req.path} could not be found.`,
       });
     });
+
+    // Error middleware must be registered after all routes.
+    app.use(errorHandler);
   } catch (error) {
     logError("Server", "Failed to configure routes", error);
     process.exit(1);
@@ -138,6 +142,7 @@ async function initializeDataService() {
     await dataService.initialize();
   } catch (error) {
     logError("DataService", "Failed to initialize data service", error);
+    throw error;
   }
 }
 

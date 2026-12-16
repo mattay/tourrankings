@@ -9,15 +9,34 @@ import { logError } from "@utils/logging";
 /**
  * @typedef {Object} LastScrapeCheckResult
  * @property {LastScrapeCheckStatus} status
- * @property {string|null} lastRunAt - ISO timestamp of the last scrape, or null
+ * @property {string|null} lastRunAt - ISO timestamp of the last successful scrape, or null
  */
 
 const DEFAULT_THRESHOLD_MS = 2 * 60 * 60 * 1000; // 2 hours
 
 /**
- * Checks whether the scraper cron has completed recently by reading its
- * completion heartbeat. The scraper writes "started" to a separate file, so a
- * run that dies before completion cannot refresh this timestamp.
+ * Read the timestamp of the last successful scrape completion.
+ * @param {string} completedPath - Path to the completion heartbeat file.
+ * @returns {Promise<string|null>} ISO timestamp, or null when unavailable.
+ */
+async function readLastCompletedAt(completedPath) {
+  try {
+    const content = await fs.readFile(completedPath, "utf8");
+    const timestamp = content.split("\n")[0].trim().split(/\s+/)[0];
+    const completedAt = new Date(timestamp);
+    return isNaN(completedAt.getTime()) ? null : completedAt.toISOString();
+  } catch (error) {
+    if (error.code !== "ENOENT") {
+      logError("Health", "Last completed scrape check failed", error);
+    }
+    return null;
+  }
+}
+
+/**
+ * Checks whether the scraper cron has completed recently. Status comes from
+ * the latest heartbeat; the last successful run time is read from a separate
+ * completion file so a failed run cannot overwrite it.
  *
  * @param {Object} [options]
  * @param {string} [options.logDir] - Override the heartbeat directory (tests).
@@ -31,6 +50,7 @@ export async function statusOfLastScrape(options = {}) {
   const logDir =
     options.logDir ?? process.env.LOG_DIR ?? "/tourRanking/data/logs";
   const heartbeatPath = path.join(logDir, "last-scrape.txt");
+  const completedPath = path.join(logDir, "last-scrape-completed.txt");
 
   try {
     const content = await fs.readFile(heartbeatPath, "utf8");
@@ -43,7 +63,9 @@ export async function statusOfLastScrape(options = {}) {
     }
 
     if (label !== "completed") {
-      return { status: "unhealthy", lastRunAt: lastRunAt.toISOString() };
+      // Failure/start markers must not replace the last successful run time.
+      const lastCompletedAt = await readLastCompletedAt(completedPath);
+      return { status: "unhealthy", lastRunAt: lastCompletedAt };
     }
 
     const ageMs = Date.now() - lastRunAt.getTime();

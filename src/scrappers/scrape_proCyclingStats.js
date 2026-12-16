@@ -81,6 +81,26 @@ function recordFailure(run, source, message, error) {
   logError(source, message, error);
 }
 
+/**
+ * Write a terminal ("completed" or "failed") heartbeat, recording a run
+ * failure when the write itself fails.
+ * @param {Function} heartbeat - Heartbeat writer (injectable for tests).
+ * @param {string} label - Terminal label to write.
+ * @param {ScrapeRun} run - Failure tracker for this scrape run.
+ * @returns {boolean} True when the heartbeat was written.
+ */
+function writeTerminalHeartbeat(heartbeat, label, run) {
+  const message = `Failed to write ${label} heartbeat`;
+  try {
+    if (heartbeat(label) !== false) return true;
+  } catch (error) {
+    recordFailure(run, "Scraper", message, error);
+    return false;
+  }
+  recordFailure(run, "Scraper", message);
+  return false;
+}
+
 // Data Models
 import {
   Races,
@@ -112,11 +132,12 @@ import path from "path";
  * Contains only an ISO timestamp and a label — no PII.
  *
  * "started" goes to its own file. "completed" and "failed" both update the
- * heartbeat the health check reads: any label other than "completed" is
- * treated as unhealthy.
+ * status heartbeat the health check reads: any label other than "completed"
+ * is treated as unhealthy. A successful run also records its completion time
+ * in a separate file so later failures cannot overwrite it.
  *
  * @param {string} label - "started", "completed" or "failed"
- * @returns {void}
+ * @returns {boolean} True when the heartbeat was written successfully.
  */
 function writeHeartbeat(label) {
   try {
@@ -124,10 +145,21 @@ function writeHeartbeat(label) {
     const heartbeatFile =
       label === "started" ? "last-scrape-started.txt" : "last-scrape.txt";
     const heartbeatPath = path.join(logDir, heartbeatFile);
+    const now = new Date().toISOString();
     fs.mkdirSync(logDir, { recursive: true });
-    fs.writeFileSync(heartbeatPath, `${new Date().toISOString()} ${label}\n`);
+
+    if (label === "completed") {
+      fs.writeFileSync(
+        path.join(logDir, "last-scrape-completed.txt"),
+        `${now} completed\n`,
+      );
+    }
+
+    fs.writeFileSync(heartbeatPath, `${now} ${label}\n`);
+    return true;
   } catch (error) {
     logError("Scraper", "Failed to write heartbeat", error);
+    return false;
   }
 }
 // Scrape
@@ -355,6 +387,7 @@ function resultsAreComplete(rankings, expectedStarters) {
 /**
  * Find stages that still need polling. A stage stays eligible while its
  * results are incomplete, up to a final cutoff after the race has ended.
+ * SCRAPE_RECOVER_STALE bypasses that cutoff for manual recovery.
  *
  * @param {Races} races - The Races object
  * @param {RaceStages} raceStages - The RaceStages object
@@ -374,6 +407,7 @@ export function stagesWithoutResults(
   const raceSeason = year !== undefined ? year : getSeason();
   const pollOffsetDays = parseNumber(process.env.RESULTS_POLL_START_OFFSET, 1);
   const gracePeriodDays = parseNumber(process.env.STAGE_GRACE_PERIOD, 1);
+  const recoverStale = parseBool(process.env.SCRAPE_RECOVER_STALE, false);
 
   const races_past = races.past(raceSeason);
   const races_inProgress = races.inProgress(today);
@@ -400,7 +434,7 @@ export function stagesWithoutResults(
         const finalDate = race.endDate ? new Date(race.endDate) : stageDate;
         if (isNaN(finalDate.getTime())) return false;
         finalDate.setDate(finalDate.getDate() + gracePeriodDays);
-        if (today > finalDate) return false;
+        if (!recoverStale && today > finalDate) return false;
 
         const rankings =
           raceStageResults.getStageRankings(stage.stageUID) ?? [];
@@ -871,16 +905,18 @@ async function main(dependencies = {}) {
     }
 
     if (run.failures > 0) {
-      heartbeat("failed");
+      writeTerminalHeartbeat(heartbeat, "failed", run);
       return { failed: true, failures: run.failures };
     }
 
-    heartbeat("completed");
+    if (!writeTerminalHeartbeat(heartbeat, "completed", run)) {
+      return { failed: true, failures: run.failures };
+    }
     return { failed: false, failures: 0 };
   } catch (error) {
     // Catch-all for any errors not handled above
     recordFailure(run, "Main", "Fatal error", error);
-    heartbeat("failed");
+    writeTerminalHeartbeat(heartbeat, "failed", run);
     throw error;
   }
 }

@@ -1,5 +1,5 @@
 import { expect, test, describe, beforeAll, afterAll, afterEach } from "bun:test";
-import { rm } from "fs/promises";
+import { readFile, rm, writeFile } from "fs/promises";
 import { join } from "path";
 import { generateCacheKey } from "@scrappers/html/cache";
 import { CONFIG } from "@scrappers/html/config";
@@ -95,9 +95,16 @@ describe("collectWorldTourRaces calendar write failures", () => {
   const seasonYear = 2026;
   const cachePattern = `pcs-races-${seasonYear}-2_UWT`;
   const cachePath = join(CACHE_DIR, `${generateCacheKey(cachePattern)}.html`);
+  let originalCache;
 
   beforeAll(async () => {
     CONFIG.wait = 0;
+    try {
+      originalCache = await readFile(cachePath);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      originalCache = null;
+    }
     await rm(cachePath, { force: true });
   });
 
@@ -107,7 +114,11 @@ describe("collectWorldTourRaces calendar write failures", () => {
 
   afterAll(async () => {
     CONFIG.wait = originalWait;
-    await rm(cachePath, { force: true });
+    if (originalCache) {
+      await writeFile(cachePath, originalCache);
+    } else {
+      await rm(cachePath, { force: true });
+    }
   });
 
   test("rejects when the calendar cannot be persisted", async () => {

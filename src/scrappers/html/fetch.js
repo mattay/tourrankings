@@ -28,6 +28,7 @@ export class HttpForbiddenError extends Error {
  * @typedef {Object} CacheOptions
  * @property {String} [cachePattern] - URL pattern for cache key generation
  * @property {number} [ttl] - TTL in milliseconds. Passed to readFromCache() for expiration check
+ * @property {boolean} [forceRefresh] - Skip the cache read and fetch fresh HTML (the fresh response is still written to cache)
  */
 
 /**
@@ -96,12 +97,15 @@ export async function fetchHtml(url, options = {}) {
  *     timeout: 10000
  *   }
  * );
+ *
+ * // Bypass a cached page entirely and always fetch fresh HTML
+ * await fetchHtmlWithCache(url, { forceRefresh: true });
  */
 export async function fetchHtmlWithCache(url, options = {}) {
-  const { cachePattern, ttl, ...fetchOptions } = options;
+  const { cachePattern, ttl, forceRefresh = false, ...fetchOptions } = options;
 
   const cacheKey = generateCacheKey(cachePattern || url);
-  const cachedHtml = readFromCache(cacheKey, ttl);
+  const cachedHtml = forceRefresh ? null : readFromCache(cacheKey, ttl);
 
   if (cachedHtml) {
     return { html: cachedHtml, fromCache: true, cacheKey };

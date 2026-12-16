@@ -51,7 +51,7 @@ function makeModels() {
     raceUID: RACE_UID,
     year: YEAR,
     startDate: dateFromToday(-1),
-    endDate: dateFromToday(-1),
+    endDate: dateFromToday(0),
     raceName: "Test Race",
     stages: [stage],
   };
@@ -136,7 +136,7 @@ function makeRace(name) {
     racePcsID: name,
     year: YEAR,
     startDate: dateFromToday(-1),
-    endDate: dateFromToday(-1),
+    endDate: dateFromToday(0),
     raceName: name,
     stages: [],
   };

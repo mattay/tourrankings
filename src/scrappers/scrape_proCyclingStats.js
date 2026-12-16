@@ -590,7 +590,7 @@ async function updateRace(
       year: team.year,
       teamPcsId: team.pcsId,
       pcsUrl: team.pcsUrl,
-      jerseyImageUrl: team.jerseyImageUrl,
+      jerseyImagePcsUrl: team.jerseyImageUrl,
       name: team.name,
       classification: team.classification,
     })),

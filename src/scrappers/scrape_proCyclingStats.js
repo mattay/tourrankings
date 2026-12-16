@@ -39,7 +39,47 @@ function parseCliArgs() {
   return { startSeason };
 }
 
-const cliArgs = parseCliArgs();
+/**
+ * Tracks whether any part of a scrape run failed.
+ * @typedef {Object} ScrapeRun
+ * @property {number} failures - Number of failed operations in the run.
+ */
+
+/**
+ * @typedef {Object} ScrapeResult
+ * @property {boolean} failed - True when at least one operation failed.
+ * @property {number} failures - Number of failed operations in the run.
+ */
+
+/**
+ * @typedef {Object} ScrapeDependencies
+ * @property {Function} [parseCli] - CLI argument parser override (tests).
+ * @property {Function} [createModels] - Model factory override (tests).
+ * @property {Function} [scrapeStageResults] - Stage results scraper override (tests).
+ * @property {Function} [heartbeat] - Heartbeat writer override (tests).
+ * @property {Function} [exit] - Exit callback override (tests).
+ */
+
+/**
+ * Create a fresh failure tracker for one scrape run.
+ * @returns {ScrapeRun}
+ */
+function createRun() {
+  return { failures: 0 };
+}
+
+/**
+ * Record a failed scrape operation so the run cannot report completion.
+ * @param {ScrapeRun} run - The current run's failure tracker.
+ * @param {string} source - Log domain for the failure.
+ * @param {string} message - Description of the failure.
+ * @param {*} [error] - The underlying error, when available.
+ * @returns {void}
+ */
+function recordFailure(run, source, message, error) {
+  run.failures += 1;
+  logError(source, message, error);
+}
 
 // Data Models
 import {
@@ -71,18 +111,18 @@ import path from "path";
  * Write a small heartbeat file so we can verify the cron job fired.
  * Contains only an ISO timestamp and a label — no PII.
  *
- * "started" goes to its own file. Only "completed" updates the heartbeat the
- * health check reads, so a run that starts and then fails cannot make the
- * previous successful scrape look fresh.
+ * "started" goes to its own file. "completed" and "failed" both update the
+ * heartbeat the health check reads: any label other than "completed" is
+ * treated as unhealthy.
  *
- * @param {string} label - "started" or "completed"
+ * @param {string} label - "started", "completed" or "failed"
  * @returns {void}
  */
 function writeHeartbeat(label) {
   try {
     const logDir = process.env.LOG_DIR || "/tourRanking/data/logs";
     const heartbeatFile =
-      label === "completed" ? "last-scrape.txt" : "last-scrape-started.txt";
+      label === "started" ? "last-scrape-started.txt" : "last-scrape.txt";
     const heartbeatPath = path.join(logDir, heartbeatFile);
     fs.mkdirSync(logDir, { recursive: true });
     fs.writeFileSync(heartbeatPath, `${new Date().toISOString()} ${label}\n`);
@@ -172,6 +212,7 @@ const DEBUG_MEMORY = parseBool(process.env.DEBUG_MEMORY, false);
  * @param {string} [raceStartDate] - The race start date (ISO format: "YYYY-MM-DD") for TTL calculation.
  * @param {string} [raceEndDate] - The race end date (ISO format: "YYYY-MM-DD") for TTL calculation.
  * @param {boolean} [quiet=false] - Suppress expected errors for future races.
+ * @param {ScrapeRun} run - Failure tracker for this scrape run.
  * @returns {Promise<CollectedRaceData>} CollectedRaceData - Object containing stages, teams, and riders data
  */
 async function collectRace(
@@ -180,6 +221,7 @@ async function collectRace(
   raceStartDate = null,
   raceEndDate = null,
   quiet = false,
+  run,
 ) {
   /** @type {Array<ScrapedRaceStage>} */
   const stages = [];
@@ -206,7 +248,8 @@ async function collectRace(
         logError("Scrape PCS - Race Stages", "No stages found");
       }
     } catch (exception) {
-      logError(
+      recordFailure(
+        run,
         "Scrape PCS - Race Stages",
         "Failed to collect race details",
         exception,
@@ -349,10 +392,11 @@ function stagesWithoutResults(races, raceStages, raceStageResults, year) {
  * @param {Function} options.shouldCollect - Function that returns true if race should be collected.
  * @param {boolean} options.quiet - Whether to suppress expected errors.
  * @param {string} options.logPrefix - Prefix for log messages.
+ * @param {ScrapeRun} options.run - Failure tracker for this scrape run.
  */
 async function collectRacesBatch(models, racesList, options) {
   const { raceStages, raceRiders, riders, teams } = models;
-  const { shouldCollect, quiet, logPrefix } = options;
+  const { shouldCollect, quiet, logPrefix, run } = options;
   const racesWithStages = stagesInRaces(raceStages, racesList);
 
   for (const race of racesWithStages) {
@@ -369,6 +413,7 @@ async function collectRacesBatch(models, racesList, options) {
         race.startDate,
         race.endDate,
         quiet,
+        run,
       );
       await updateRace(
         raceDetails,
@@ -379,7 +424,8 @@ async function collectRacesBatch(models, racesList, options) {
         quiet,
       );
     } catch (error) {
-      logError(
+      recordFailure(
+        run,
         "Scrape PCS",
         `Failed to collect race details for ${race.raceName}`,
         error,
@@ -401,8 +447,9 @@ async function collectRacesBatch(models, racesList, options) {
  * @param {Riders} models.riders - The riders.
  * @param {Teams} models.teams - The teams.
  * @param {number} year - The season year to process.
+ * @param {ScrapeRun} run - Failure tracker for this scrape run.
  */
-async function collectRaceDetails(models, year) {
+async function collectRaceDetails(models, year, run) {
   const today = new Date();
   const raceSeason = year !== undefined ? year : getSeason();
   const { races } = models;
@@ -416,6 +463,7 @@ async function collectRaceDetails(models, year) {
     shouldCollect: (race) => race.stages.length === 0,
     quiet: false,
     logPrefix: "Collecting race details",
+    run,
   });
 
   // 2. Upcoming: Always collect, quiet = true (suppress expected future race errors)
@@ -426,6 +474,7 @@ async function collectRaceDetails(models, year) {
     shouldCollect: () => true,
     quiet: true,
     logPrefix: "Updating upcoming race",
+    run,
   });
 
   logOut("Main", "Race information collection completed");
@@ -488,13 +537,14 @@ async function updateRace(
  * @async
  *
  * @param {Object} models - Object containing Races, RaceStages, RaceRiders data manager.
+ * @param {ScrapeRun} run - Failure tracker for this scrape run.
  * @returns {Promise<void>} Resolves when all updates are complete.
  * @throws {Error} If scraping or updating fails.
  *
  * @example
  * await updateRaces({ races, raceStages, raceRiders, riders, teams });
  */
-async function updateRaces(models, year) {
+async function updateRaces(models, year, run) {
   const raceSeason = year !== undefined ? year : getSeason();
 
   if (!parseBool(process.env.FEATURE_DISABLED_RACES, false)) {
@@ -502,7 +552,8 @@ async function updateRaces(models, year) {
     try {
       await collectWorldTourRaces(models.races, raceSeason);
     } catch (error) {
-      logError(
+      recordFailure(
+        run,
         "Main",
         `Failed to collect races for the ${raceSeason} season.`,
         error,
@@ -512,7 +563,7 @@ async function updateRaces(models, year) {
     logOut("Main", "[FEATURE DISABLED] Races");
   }
 
-  await collectRaceDetails(models, raceSeason);
+  await collectRaceDetails(models, raceSeason, run);
 }
 
 /**
@@ -531,8 +582,15 @@ async function updateRaces(models, year) {
  * @param {RaceStageLocationMountains} models.raceStageLocationMountains - The RaceStageLocationMountains object
  * @param {RaceStageLocationPointsResults} models.raceStageLocationPointsResults - The RaceStageLocationPointsResults object
  * @param {RaceStageLocationMountainsResults} models.raceStageLocationMountainsResults - The RaceStageLocationMountainsResults object
+ * @param {ScrapeRun} run - Failure tracker for this scrape run.
+ * @param {Function} [scrapeStageResultsFn] - Stage results scraper (tests).
  */
-async function updateStageResults(models, year) {
+async function updateStageResults(
+  models,
+  year,
+  run,
+  scrapeStageResultsFn = scrapeRaceStageResults,
+) {
   logOut("Main", "Starting stage results collection");
   if (DEBUG_MEMORY) logMemoryUsage("StageResults-Start");
 
@@ -564,14 +622,15 @@ async function updateStageResults(models, year) {
 
     let stageResults;
     try {
-      stageResults = await scrapeRaceStageResults(race, stageDetails);
+      stageResults = await scrapeStageResultsFn(race, stageDetails);
       if (!stageResults) {
         logOut("Main", `Scrape Stage Results: No results found for ${stage}`);
         continue;
       }
       if (DEBUG_MEMORY) logMemoryUsage(`After-Scrape-${stage}`);
     } catch (error) {
-      logError(
+      recordFailure(
+        run,
         "Main",
         `Scrape Stage Results Failed to collect results for ${stage}`,
         error,
@@ -651,32 +710,49 @@ async function updateStageResults(models, year) {
 }
 
 /**
- * Main function to orchestrate the scraping process
+ * Build the data models used by a scrape run.
+ * @returns {Object} Models keyed by name.
  */
-async function main() {
-  try {
-    writeHeartbeat("started");
+function createModels() {
+  return {
+    races: new Races(),
+    raceStages: new RaceStages(),
+    raceRiders: new RaceRiders(),
+    teams: new Teams(),
+    riders: new Riders(),
+    raceStageResults: new RaceStageResults(),
+    raceStageGeneral: new ClassificationGeneral(),
+    raceStagePoints: new ClassificationPoints(),
+    raceStageMountain: new ClassificationMountains(),
+    raceStageYouth: new ClassificationYouth(),
+    raceStageTeam: new ClassificationTeam(),
+    raceStageLocationPoints: new RaceStageLocationPoints(),
+    raceStageLocationMountains: new RaceStageLocationMountains(),
+    raceStageLocationPointsResults: new RaceStageLocationPointsResults(),
+    raceStageLocationMountainsResults: new RaceStageLocationMountainsResults(),
+  };
+}
 
-    // Data Models
-    // TODO -> utilse dataService
-    const models = {
-      races: new Races(),
-      raceStages: new RaceStages(),
-      raceRiders: new RaceRiders(),
-      teams: new Teams(),
-      riders: new Riders(),
-      raceStageResults: new RaceStageResults(),
-      raceStageGeneral: new ClassificationGeneral(),
-      raceStagePoints: new ClassificationPoints(),
-      raceStageMountain: new ClassificationMountains(),
-      raceStageYouth: new ClassificationYouth(),
-      raceStageTeam: new ClassificationTeam(),
-      raceStageLocationPoints: new RaceStageLocationPoints(),
-      raceStageLocationMountains: new RaceStageLocationMountains(),
-      raceStageLocationPointsResults: new RaceStageLocationPointsResults(),
-      raceStageLocationMountainsResults:
-        new RaceStageLocationMountainsResults(),
-    };
+/**
+ * Main function to orchestrate the scraping process.
+ *
+ * @param {ScrapeDependencies} [dependencies] - Overrides for tests.
+ * @returns {Promise<ScrapeResult>} Whether the run failed and its failure count.
+ */
+async function main(dependencies = {}) {
+  const {
+    parseCli = parseCliArgs,
+    createModels: buildModels = createModels,
+    scrapeStageResults: scrapeStageResultsFn = scrapeRaceStageResults,
+    heartbeat = writeHeartbeat,
+  } = dependencies;
+  const cliArgs = parseCli();
+  const run = createRun();
+
+  try {
+    heartbeat("started");
+
+    const models = buildModels();
     // Load data
     try {
       logOut("Main", "Loading data - Started");
@@ -733,9 +809,10 @@ async function main() {
       getSeason(year); // Set the year for this iteration
 
       try {
-        await updateRaces(models, year);
+        await updateRaces(models, year, run);
       } catch (error) {
-        logError(
+        recordFailure(
+          run,
           "Main",
           `Collecting race information - Failed for year ${year}`,
           error,
@@ -744,9 +821,10 @@ async function main() {
 
       if (!parseBool(process.env.FEATURE_DISABLED_RESULTS, false)) {
         try {
-          await updateStageResults(models, year);
+          await updateStageResults(models, year, run, scrapeStageResultsFn);
         } catch (error) {
-          logError(
+          recordFailure(
+            run,
             "Main",
             `Collect race stage results - Failed for year ${year}`,
             error,
@@ -757,16 +835,39 @@ async function main() {
       }
     }
 
-    writeHeartbeat("completed");
+    if (run.failures > 0) {
+      heartbeat("failed");
+      return { failed: true, failures: run.failures };
+    }
+
+    heartbeat("completed");
+    return { failed: false, failures: 0 };
   } catch (error) {
     // Catch-all for any errors not handled above
-    logError("Main", "Fatal error", error);
+    recordFailure(run, "Main", "Fatal error", error);
+    heartbeat("failed");
     throw error;
   }
 }
 
-try {
-  await main();
-} catch {
-  process.exit(1);
+/**
+ * Run the scraper CLI, turning a failed scrape into a non-zero exit status.
+ *
+ * @param {ScrapeDependencies} [dependencies] - Overrides for tests.
+ * @returns {Promise<ScrapeResult|undefined>} Result when the scrape completed.
+ */
+export async function runCli(dependencies = {}) {
+  const { exit = (code) => process.exit(code) } = dependencies;
+
+  try {
+    const result = await main(dependencies);
+    if (result.failed) exit(1);
+    return result;
+  } catch {
+    exit(1);
+  }
+}
+
+if (import.meta.main) {
+  await runCli();
 }

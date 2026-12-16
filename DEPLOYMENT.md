@@ -204,8 +204,8 @@ This produces a timestamped tarball (`tourrankings-<env>-backup-<timestamp>.tar.
 - [ ] Rollback plan prepared
 - [ ] Release PR includes the `package.json` bump and `CHANGELOG.md`
 - [ ] Release tag workflow created `v<version>` after merge
-- [ ] Season set explicitly for the upcoming season (see [Season configuration](#season-season--start_season)); do not rely on the current-year fallback
-- [ ] New season calendar published and first race visible before switching `SEASON`
+- [ ] Confirm the new season calendar is published and the first race is visible on ProCyclingStats
+- [ ] For multi-year backfills, set `START_SEASON`/`--season`; no `SEASON` change is needed for normal scraping
 
 ## Environment Variables
 
@@ -221,27 +221,20 @@ This produces a timestamped tarball (`tourrankings-<env>-backup-<timestamp>.tar.
 
 ### Season (`SEASON` / `START_SEASON`)
 
-The scraper resolves the race season from `SEASON` and falls back to the
-current calendar year when it is unset or empty. In December that fallback is
-still the old season, so the first race of the coming season would be missed.
+The scraper processes the current calendar year by default. From 1 January
+2027, a normal run processes 2027 automatically; no `SEASON` Fly secret is
+needed for the January Tour Down Under.
 
-Before the new season's first race — normally the Tour Down Under in January —
-set the production `SEASON` variable explicitly to the new year. For example,
-for the 2027 season:
+`START_SEASON` (or the CLI flag `--season YEAR`) is only for explicit
+multi-year backfills: scraping runs from that start year through the current
+calendar year. Leave it unset for normal single-season scraping.
 
-```bash
-fly secrets set SEASON=2027 --app tourrankings
-```
+`SEASON` only affects callers of `getSeason()` that do not pass an explicit
+year. The scraper's `main()` passes the year explicitly, so setting `SEASON`
+does not change which seasons it scrapes.
 
-This is a manual deployment step for the operator; it is not applied by the
-release or deploy workflow. Timing matters: only switch `SEASON` once the new
-season's calendar is published and the first race is actually visible on
-ProCyclingStats. Setting it earlier makes the scraper look for races that are
-not listed yet.
-
-`START_SEASON` is optional and only needed when backfilling a range of years
-(scraping runs from `START_SEASON` to the current year). Leave it unset for
-normal single-season scraping.
+Before relying on a new season, verify that its calendar is published and the
+first race is actually visible on ProCyclingStats.
 
 ## Cost Optimization
 

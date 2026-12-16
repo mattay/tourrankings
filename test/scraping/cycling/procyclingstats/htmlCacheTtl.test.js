@@ -1,0 +1,168 @@
+import { expect, test, describe, beforeAll, afterAll, afterEach } from "bun:test";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { join } from "path";
+import { fetchHtmlWithCache } from "@scrappers/html/fetch";
+import { generateCacheKey } from "@scrappers/html/cache";
+import { CONFIG } from "@scrappers/html/config";
+import { scrapeRaceStageResults } from "src/scrappers/source/proCyclingStats/raceStageResults";
+import { scrapeRaces } from "src/scrappers/source/proCyclingStats/races";
+
+const CACHE_DIR = process.env.HTML_CACHE_DIR || "./data/html";
+const STAGE_HTML_PATH =
+  "test/scraping/cycling/procyclingstats/html/race-stages-2026/raceStageResults-2026-tour-down-under-0.html";
+const RACES_HTML_PATH =
+  "test/scraping/cycling/procyclingstats/html/races-2025-2.UWT.html";
+
+const stripCacheComment = (html) => html.replace(/<!-- cache:\d+ -->\n?/, "");
+
+describe("HTML cache TTL", () => {
+  const originalFetch = globalThis.fetch;
+  const originalWait = CONFIG.wait;
+  const seededFiles = [];
+  let stageHtml, racesHtml, fetchCalls;
+
+  beforeAll(async () => {
+    CONFIG.wait = 0;
+    stageHtml = stripCacheComment(await Bun.file(STAGE_HTML_PATH).text());
+    racesHtml = stripCacheComment(await Bun.file(RACES_HTML_PATH).text());
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    fetchCalls = [];
+  });
+
+  afterAll(() => {
+    CONFIG.wait = originalWait;
+    for (const filePath of seededFiles) {
+      rmSync(filePath, { force: true });
+    }
+  });
+
+  /** Seeds a cache file with a known age and records it for cleanup. */
+  const seedCache = (cachePattern, html, ageMs) => {
+    const filePath = join(CACHE_DIR, `${generateCacheKey(cachePattern)}.html`);
+    mkdirSync(CACHE_DIR, { recursive: true });
+    writeFileSync(
+      filePath,
+      `<!-- cache:${Date.now() - ageMs} -->\n${html}`,
+      "utf-8",
+    );
+    seededFiles.push(filePath);
+    return filePath;
+  };
+
+  /** Replaces network fetch with a deterministic HTML response. */
+  const mockFetch = (html) => {
+    fetchCalls = [];
+    globalThis.fetch = async (url) => {
+      fetchCalls.push(url);
+      return new Response(html, {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+    };
+  };
+
+  test("reuses a cached page within its TTL without fetching", async () => {
+    const cachePattern = `ttl-fresh-${Date.now()}`;
+    const url = "https://www.procyclingstats.com/test/fresh";
+    seedCache(cachePattern, stageHtml, 60 * 1000);
+    mockFetch("<html>unexpected network response</html>");
+
+    const result = await fetchHtmlWithCache(url, {
+      cachePattern,
+      ttl: 30 * 60 * 1000,
+    });
+
+    expect(result.fromCache).toBe(true);
+    expect(result.html).toBe(stageHtml);
+    expect(fetchCalls).toEqual([]);
+  });
+
+  test("refetches a cached page older than its TTL", async () => {
+    const cachePattern = `ttl-expired-${Date.now()}`;
+    const url = "https://www.procyclingstats.com/test/expired";
+    const filePath = seedCache(cachePattern, stageHtml, 2 * 60 * 60 * 1000);
+    mockFetch(stageHtml);
+
+    const result = await fetchHtmlWithCache(url, {
+      cachePattern,
+      ttl: 30 * 60 * 1000,
+    });
+
+    expect(result.fromCache).toBe(false);
+    expect(fetchCalls).toEqual([url]);
+    const cached = readFileSync(filePath, "utf-8");
+    const timestamp = Number(cached.match(/<!-- cache:(\d+) -->/)[1]);
+    expect(Date.now() - timestamp).toBeLessThan(60 * 1000);
+  });
+
+  test("stage results refetch a stale page while the stage is live", async () => {
+    const race = `ttl-live-${Date.now()}`;
+    const year = new Date().getFullYear();
+    const stage = 1;
+    const cachePattern = `${race}-${year}-stage-${stage}`;
+    seedCache(cachePattern, stageHtml, 2 * 60 * 60 * 1000);
+    mockFetch(stageHtml);
+
+    const results = await scrapeRaceStageResults(race, {
+      stageUID: `${race}:${year}:${stage}`,
+      raceUID: race,
+      year,
+      date: new Date().toISOString().slice(0, 10),
+      stage,
+      stageType: "",
+    });
+
+    expect(fetchCalls.length).toBe(1);
+    expect(Object.keys(results).length).toBeGreaterThan(0);
+  });
+
+  test("stage results reuse a stale page once the stage is final", async () => {
+    const race = `ttl-final-${Date.now()}`;
+    const year = 2019;
+    const stage = 1;
+    const cachePattern = `${race}-${year}-stage-${stage}`;
+    seedCache(cachePattern, stageHtml, 2 * 60 * 60 * 1000);
+    mockFetch("<html>unexpected network response</html>");
+
+    const results = await scrapeRaceStageResults(race, {
+      stageUID: `${race}:${year}:${stage}`,
+      raceUID: race,
+      year,
+      date: `${year}-01-01`,
+      stage,
+      stageType: "",
+    });
+
+    expect(fetchCalls).toEqual([]);
+    expect(Object.keys(results).length).toBeGreaterThan(0);
+  });
+
+  test("race calendar refetches a stale page for the current season", async () => {
+    const year = new Date().getFullYear();
+    const cachePattern = `ttl-races-live-${Date.now()}`;
+    const url = "https://www.procyclingstats.com/races.php";
+    seedCache(cachePattern, racesHtml, 2 * 60 * 60 * 1000);
+    mockFetch(racesHtml);
+
+    const races = await scrapeRaces(url, cachePattern, year);
+
+    expect(fetchCalls.length).toBe(1);
+    expect(races.length).toBeGreaterThan(0);
+  });
+
+  test("race calendar reuses a stale page for a past season", async () => {
+    const year = 2019;
+    const cachePattern = `ttl-races-final-${Date.now()}`;
+    const url = "https://www.procyclingstats.com/races.php";
+    seedCache(cachePattern, racesHtml, 2 * 60 * 60 * 1000);
+    mockFetch("<html>unexpected network response</html>");
+
+    const races = await scrapeRaces(url, cachePattern, year);
+
+    expect(fetchCalls).toEqual([]);
+    expect(races.length).toBeGreaterThan(0);
+  });
+});

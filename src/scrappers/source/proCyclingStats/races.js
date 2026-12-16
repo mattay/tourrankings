@@ -3,6 +3,7 @@ import { logError, logOut } from "@utils/logging";
 import { formatDate } from "@utils/string";
 import { buildUrl, urlSections } from "@utils/url";
 import { htmlDOM } from "@scrappers/html/domParser";
+import { getCacheTtl } from "@scrappers/html";
 import { fetchHtmlWithCache } from "@scrappers/html/fetch";
 import { CONFIG } from "@scrappers/html/config";
 import { sleep } from "@utils/utils";
@@ -212,8 +213,10 @@ function processRaceRecords(
  * @returns {Promise<Array<RaceRecord>|null>} Array of cleaned race records or null if an error occurs
  */
 export async function scrapeRaces(url, cachePattern, year) {
+  // The calendar changes during the season; only treat past seasons as fixed.
+  const ttl = getCacheTtl(`${year}-01-01`, `${year}-12-31`);
   try {
-    const htmlContent = await fetchHtmlWithCache(url, { cachePattern });
+    const htmlContent = await fetchHtmlWithCache(url, { cachePattern, ttl });
     if (!htmlContent.fromCache) {
       await sleep(CONFIG.wait);
     }

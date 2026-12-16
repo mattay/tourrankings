@@ -17,7 +17,6 @@ import config from "@server/config";
  * - Parses JSON and URL-encoded request bodies.
  * - (Optionally) compresses responses using gzip (Brotli not supported in Bun as of 2025-03-17).
  * - Applies custom security middleware.
- * - Registers centralized error handling as the last middleware.
  *
  * @param {import('express').Application} app - The Express application instance to configure.
  * @returns {void}

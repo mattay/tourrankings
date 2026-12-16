@@ -238,6 +238,7 @@ const DEBUG_MEMORY = parseBool(process.env.DEBUG_MEMORY, false);
  */
 
 /**
+ * Collect the stages, teams and riders for one race.
  *
  * @param {string} racePcsID - ID of the race to scrape
  * @param {number} year - Year of the race to scrape
@@ -245,15 +246,17 @@ const DEBUG_MEMORY = parseBool(process.env.DEBUG_MEMORY, false);
  * @param {string} [raceEndDate] - The race end date (ISO format: "YYYY-MM-DD") for TTL calculation.
  * @param {boolean} [quiet=false] - Suppress expected errors for future races.
  * @param {ScrapeRun} run - Failure tracker for this scrape run.
+ * @param {Function} [scrapeStagesFn] - Stage scraper override (tests).
  * @returns {Promise<CollectedRaceData>} CollectedRaceData - Object containing stages, teams, and riders data
  */
-async function collectRace(
+export async function collectRace(
   racePcsID,
   year,
   raceStartDate = null,
   raceEndDate = null,
   quiet = false,
   run,
+  scrapeStagesFn = scrapeRaceStages,
 ) {
   /** @type {Array<ScrapedRaceStage>} */
   const stages = [];
@@ -266,7 +269,7 @@ async function collectRace(
     try {
       logOut("Scrape PCS - Race Stages", `${year} ${racePcsID}`);
       // Race stages
-      const stagesInRace = await scrapeRaceStages(
+      const stagesInRace = await scrapeStagesFn(
         racePcsID,
         year,
         raceStartDate,
@@ -280,12 +283,22 @@ async function collectRace(
         logError("Scrape PCS - Race Stages", "No stages found");
       }
     } catch (exception) {
-      recordFailure(
-        run,
-        "Scrape PCS - Race Stages",
-        "Failed to collect race details",
-        exception,
-      );
+      if (quiet) {
+        // Unpublished stages are expected for upcoming races; warn only.
+        logOut(
+          "Scrape PCS - Race Stages",
+          "Failed to collect race details (upcoming race)",
+          "warn",
+          exception,
+        );
+      } else {
+        recordFailure(
+          run,
+          "Scrape PCS - Race Stages",
+          "Failed to collect race details",
+          exception,
+        );
+      }
     }
   } else {
     logOut("Main", "[FEATURE DISABLED] Stages", "warn");
@@ -653,7 +666,7 @@ async function updateRaces(models, year, run) {
  * @param {RaceStageLocationPointsResults} models.raceStageLocationPointsResults - The RaceStageLocationPointsResults object
  * @param {RaceStageLocationMountainsResults} models.raceStageLocationMountainsResults - The RaceStageLocationMountainsResults object
  * @param {ScrapeRun} run - Failure tracker for this scrape run.
- * @param {Function} [scrapeStageResultsFn] - Stage results scraper (tests). Called with (race, stageDetails, { forceRefresh }).
+ * @param {Function} [scrapeStageResultsFn] - Stage results scraper (tests). Called with (race, stageDetails, { forceRefresh, raceEndDate }).
  */
 async function updateStageResults(
   models,
@@ -686,6 +699,8 @@ async function updateStageResults(
       continue;
     }
     const [race] = stage.split(":");
+    const raceRecord = models.races.raceUID?.(race);
+    const raceEndDate = raceRecord?.endDate ?? stageDetails.date;
 
     logOut(
       "Main",
@@ -696,6 +711,7 @@ async function updateStageResults(
     try {
       stageResults = await scrapeStageResultsFn(race, stageDetails, {
         forceRefresh: recoverStale,
+        raceEndDate,
       });
       if (!stageResults) {
         logOut("Main", `Scrape Stage Results: No results found for ${stage}`);
@@ -703,6 +719,15 @@ async function updateStageResults(
       }
       if (DEBUG_MEMORY) logMemoryUsage(`After-Scrape-${stage}`);
     } catch (error) {
+      if (error?.code === "PENDING_RESULTS") {
+        // A published stage page without results is a valid pending state.
+        logOut(
+          "Main",
+          `Scrape Stage Results: Results not published yet for ${stage}`,
+          "warn",
+        );
+        continue;
+      }
       recordFailure(
         run,
         "Main",

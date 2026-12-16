@@ -284,8 +284,9 @@ class CSVdataModel {
 
   /**
    * Merges validated records into the model rows using the configured index keys.
-   * A record with an existing key replaces that row in place; a new key is appended.
-   * When several records share a key, the last one wins.
+   * A record with an existing key keeps stored values for empty incoming fields and
+   * takes non-empty incoming values; a new key is appended. When several records
+   * share a key, the last one wins for each non-empty field.
    * @param {Array<Object>} updates - Validated records to merge.
    * @returns {void}
    */
@@ -295,6 +296,8 @@ class CSVdataModel {
     const index = new Map(
       this.rows.map((row, position) => [createKey(row), position]),
     );
+    const isEmpty = (value) =>
+      value === "" || value === null || value === undefined;
 
     updates.forEach((record) => {
       const key = createKey(record);
@@ -303,7 +306,13 @@ class CSVdataModel {
         index.set(key, this.rows.length);
         this.rows.push(record);
       } else {
-        this.rows[position] = record;
+        const merged = { ...this.rows[position] };
+        Object.entries(record).forEach(([field, value]) => {
+          if (!isEmpty(value)) {
+            merged[field] = value;
+          }
+        });
+        this.rows[position] = merged;
       }
     });
   }

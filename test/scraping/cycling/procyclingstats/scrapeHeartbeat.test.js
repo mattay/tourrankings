@@ -13,8 +13,12 @@ const COMPLETED_HEARTBEAT = "last-scrape-completed.txt";
 const originalEnv = {
   LOG_DIR: process.env.LOG_DIR,
   FEATURE_DISABLED_RACES: process.env.FEATURE_DISABLED_RACES,
+  FEATURE_DISABLED_STAGES: process.env.FEATURE_DISABLED_STAGES,
+  FEATURE_DISABLED_STARTLIST: process.env.FEATURE_DISABLED_STARTLIST,
+  FEATURE_DISABLED_RESULTS: process.env.FEATURE_DISABLED_RESULTS,
   RESULTS_POLL_START_OFFSET: process.env.RESULTS_POLL_START_OFFSET,
   STAGE_GRACE_PERIOD: process.env.STAGE_GRACE_PERIOD,
+  SCRAPE_RECOVER_STALE: process.env.SCRAPE_RECOVER_STALE,
 };
 
 let logDir;
@@ -116,6 +120,61 @@ function runWithHeartbeat(heartbeat, exitCodes) {
       stage: [{ stageUID: STAGE_UID, rank: 1, bib: 1 }],
     }),
     heartbeat,
+    exit: (code) => exitCodes.push(code),
+  });
+}
+
+/**
+ * Build a minimal race entry for race-collection tests.
+ * @param {string} name - Race PCS id and display name.
+ * @returns {Object} Race data.
+ */
+function makeRace(name) {
+  return {
+    raceUID: `${name}:${YEAR}`,
+    racePcsID: name,
+    year: YEAR,
+    startDate: dateFromToday(-1),
+    endDate: dateFromToday(-1),
+    raceName: name,
+    stages: [],
+  };
+}
+
+/**
+ * Build models whose race write throws, exercising collectRacesBatch's catch.
+ * @param {Object} race - Race placed into a single group.
+ * @param {"past" | "upcoming"} group - Group that receives the race.
+ * @returns {Object} Models for one scrape run.
+ */
+function makeFailingRaceModels(race, group) {
+  const models = makeModels();
+  models.races = {
+    ...models.races,
+    past: () => (group === "past" ? [race] : []),
+    inProgress: () => [],
+    upcoming: () => (group === "upcoming" ? [race] : []),
+  };
+  models.raceStages = {
+    ...models.raceStages,
+    stagesInRace: () => [],
+    update: async () => {
+      throw new Error("race stage update failed");
+    },
+  };
+  return models;
+}
+
+/**
+ * Run the CLI with injected models (stage results disabled).
+ * @param {Object} models - Models override.
+ * @param {Array<number>} exitCodes - Receives requested exit codes.
+ * @returns {Promise<Object>} Scrape result.
+ */
+function runWithModels(models, exitCodes) {
+  return runCli({
+    parseCli: () => ({ startSeason: YEAR }),
+    createModels: () => models,
     exit: (code) => exitCodes.push(code),
   });
 }
@@ -227,5 +286,68 @@ describe("scrape run heartbeat", () => {
 
     expect(result).toEqual({ failed: true, failures: 1 });
     expect(exitCodes).toEqual([1]);
+  });
+});
+
+describe("quiet race collection", () => {
+  beforeEach(() => {
+    process.env.FEATURE_DISABLED_STAGES = "true";
+    process.env.FEATURE_DISABLED_STARTLIST = "true";
+    process.env.FEATURE_DISABLED_RESULTS = "true";
+  });
+
+  it("does not fail the run for an expected upcoming-race error", async () => {
+    const exitCodes = [];
+    const result = await runWithModels(
+      makeFailingRaceModels(makeRace("upcoming"), "upcoming"),
+      exitCodes,
+    );
+
+    expect(result).toEqual({ failed: false, failures: 0 });
+    expect(exitCodes).toEqual([]);
+  });
+
+  it("fails the run for the same error on a past race", async () => {
+    const exitCodes = [];
+    const result = await runWithModels(
+      makeFailingRaceModels(makeRace("past"), "past"),
+      exitCodes,
+    );
+
+    expect(result).toEqual({ failed: true, failures: 1 });
+    expect(exitCodes).toEqual([1]);
+  });
+});
+
+describe("stage results recovery refresh", () => {
+  it("passes forceRefresh to the stage scraper in recovery mode", async () => {
+    process.env.SCRAPE_RECOVER_STALE = "true";
+    const calls = [];
+    const result = await run(
+      async (...args) => {
+        calls.push(args);
+        return { stage: [{ stageUID: STAGE_UID, rank: 1, bib: 1 }] };
+      },
+      [],
+    );
+
+    expect(result.failed).toBe(false);
+    expect(calls).toHaveLength(1);
+    expect(calls[0][2]).toEqual({ forceRefresh: true });
+  });
+
+  it("does not request a refresh outside recovery mode", async () => {
+    process.env.SCRAPE_RECOVER_STALE = "false";
+    const calls = [];
+    await run(
+      async (...args) => {
+        calls.push(args);
+        return { stage: [{ stageUID: STAGE_UID, rank: 1, bib: 1 }] };
+      },
+      [],
+    );
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0][2]).toEqual({ forceRefresh: false });
   });
 });

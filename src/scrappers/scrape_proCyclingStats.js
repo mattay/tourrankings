@@ -458,7 +458,7 @@ export function stagesWithoutResults(
  * @param {Array} racesList - Array of race objects to process.
  * @param {Object} options - Options for this batch.
  * @param {Function} options.shouldCollect - Function that returns true if race should be collected.
- * @param {boolean} options.quiet - Whether to suppress expected errors.
+ * @param {boolean} options.quiet - Suppress expected future-race errors (warn only, no failure count).
  * @param {string} options.logPrefix - Prefix for log messages.
  * @param {ScrapeRun} options.run - Failure tracker for this scrape run.
  */
@@ -492,12 +492,14 @@ async function collectRacesBatch(models, racesList, options) {
         quiet,
       );
     } catch (error) {
-      recordFailure(
-        run,
-        "Scrape PCS",
-        `Failed to collect race details for ${race.raceName}`,
-        error,
-      );
+      const message = `Failed to collect race details for ${race.raceName}`;
+      if (quiet) {
+        // Upcoming races can fail before their data is published; warn
+        // without failing the whole run.
+        logOut("Scrape PCS", `${message} (upcoming race)`, "warn", error);
+      } else {
+        recordFailure(run, "Scrape PCS", message, error);
+      }
     }
   }
 }
@@ -651,7 +653,7 @@ async function updateRaces(models, year, run) {
  * @param {RaceStageLocationPointsResults} models.raceStageLocationPointsResults - The RaceStageLocationPointsResults object
  * @param {RaceStageLocationMountainsResults} models.raceStageLocationMountainsResults - The RaceStageLocationMountainsResults object
  * @param {ScrapeRun} run - Failure tracker for this scrape run.
- * @param {Function} [scrapeStageResultsFn] - Stage results scraper (tests).
+ * @param {Function} [scrapeStageResultsFn] - Stage results scraper (tests). Called with (race, stageDetails, { forceRefresh }).
  */
 async function updateStageResults(
   models,
@@ -659,6 +661,7 @@ async function updateStageResults(
   run,
   scrapeStageResultsFn = scrapeRaceStageResults,
 ) {
+  const recoverStale = parseBool(process.env.SCRAPE_RECOVER_STALE, false);
   logOut("Main", "Starting stage results collection");
   if (DEBUG_MEMORY) logMemoryUsage("StageResults-Start");
 
@@ -691,7 +694,9 @@ async function updateStageResults(
 
     let stageResults;
     try {
-      stageResults = await scrapeStageResultsFn(race, stageDetails);
+      stageResults = await scrapeStageResultsFn(race, stageDetails, {
+        forceRefresh: recoverStale,
+      });
       if (!stageResults) {
         logOut("Main", `Scrape Stage Results: No results found for ${stage}`);
         continue;

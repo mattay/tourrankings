@@ -17,21 +17,29 @@ afterAll(() => {
  * @param {string} name - Unique file name for this model.
  * @param {string[]} dataRows - CSV data rows to seed, without headers.
  * @param {string[]} [indexOn] - Index columns for the model.
+ * @param {string[]} [headers] - CSV headers for the model.
  * @returns {CSVdataModel} A model whose CSV file contains the seeded rows.
  */
-function createModel(name, dataRows, indexOn = ["stageUID"]) {
+function createModel(
+  name,
+  dataRows,
+  indexOn = ["stageUID"],
+  headers = csvHeaders,
+) {
   const filePath = path.join(tempDir, `${name}.csv`);
   fs.writeFileSync(
     filePath,
-    [csvHeaders.join(","), ...dataRows, ""].join("\n"),
+    [headers.join(","), ...dataRows, ""].join("\n"),
     "utf8",
   );
 
   const model = new CSVdataModel(filePath, indexOn, fieldTypes);
-  model.csvHeaders = csvHeaders;
+  model.csvHeaders = headers;
   model.sortOrder = [["stageUID", "asc"]];
   return model;
 }
+
+const riderHeaders = ["Rider", "Nationality", "Stage UID"];
 
 describe("CSVdataModel.update()", () => {
   test("overwrites an existing index key, keeps unrelated rows and appends new keys", async () => {
@@ -115,6 +123,52 @@ describe("CSVdataModel.update()", () => {
     expect(model.rows).toEqual([
       { rank: 1, rider: "Old Rider", stageUID: "s1" },
       { rank: 2, rider: "Valid Rider", stageUID: "s2" },
+    ]);
+  });
+
+  test("keeps stored values for empty incoming fields, overwrites with non-empty ones and appends new keys", async () => {
+    const model = createModel(
+      "merge-empty",
+      ["Rider A,X,s1", "Rider B,Z,s2", "Rider C,W,s3"],
+      ["stageUID"],
+      riderHeaders,
+    );
+
+    await model.update(
+      [
+        { stageUID: "s1", rider: "Rider A", nationality: "" },
+        { stageUID: "s2", rider: "Rider B", nationality: "Y" },
+        { stageUID: "s4", rider: "Rider D", nationality: "V" },
+      ],
+      true,
+    );
+
+    const expected = [
+      { rider: "Rider A", nationality: "X", stageUID: "s1" },
+      { rider: "Rider B", nationality: "Y", stageUID: "s2" },
+      { rider: "Rider C", nationality: "W", stageUID: "s3" },
+      { rider: "Rider D", nationality: "V", stageUID: "s4" },
+    ];
+    expect(model.rows).toEqual(expected);
+    expect(await model.read()).toEqual(expected);
+  });
+
+  test("treats null and undefined incoming fields as empty", async () => {
+    const model = createModel(
+      "merge-nullish",
+      ["Rider A,X,s1", "Rider B,Z,s2"],
+      ["stageUID"],
+      riderHeaders,
+    );
+
+    await model.update(
+      [{ stageUID: "s1", rider: null, nationality: undefined }],
+      true,
+    );
+
+    expect(model.rows).toEqual([
+      { rider: "Rider A", nationality: "X", stageUID: "s1" },
+      { rider: "Rider B", nationality: "Z", stageUID: "s2" },
     ]);
   });
 });

@@ -38,18 +38,18 @@
     "cors": "^2.8.6",
     "csv-parser": "^3.2.1",
     "docopt": "^0.6.2",
-    "ejs": "^4.0.1",
+    "ejs": "^7.0.2",
     "express": "^5.3.0",
     "express-rate-limit": "^8.7.6",
-    "googleapis": "^171.4.0",
-    "helmet": "^8.3.1",
+    "googleapis": "^191.0.0",
+    "helmet": "^9.0.0",
     "html-minifier-next": "^9.1.4",
     "js-beautify": "^2.0.3",
-    "node-html-parser": "^7.1.0"
+    "node-html-parser": "^9.0.22"
   },
   "type": "module",
   "devDependencies": {
-    "@duckdb/node-api": "^1.5.3-r.3",
+    "@duckdb/node-api": "^2.0.1-r.1",
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.66.0",
     "@types/bun": "^1.4.5",

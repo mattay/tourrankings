@@ -16,6 +16,13 @@ class CSVdataModel {
   rows = [];
 
   /**
+   * Field names whose empty incoming values keep the stored value on upsert.
+   * Subclasses can override this for genuinely enriched columns.
+   * @type {string[]}
+   */
+  preserveEmptyFields = [];
+
+  /**
    * Represents a data handler for a CSV file with indexed columns.
    *
    * @param {string} filePath - Path to the CSV file.
@@ -26,6 +33,7 @@ class CSVdataModel {
    * @property {string[]} csvHeaders - List of CSV column headers expected in the file.
    * @property {Array.<Array.<string>>} sortOrder - Array of [column, direction] pairs for sorting.
    * @property {Object.<string, string>} fieldTypes - Object mapping field names to their expected types.
+   * @property {string[]} preserveEmptyFields - Fields whose empty incoming values keep stored values.
    */
   constructor(filePath, indexOn, fieldTypes = {}) {
     this.filePath = path.resolve(filePath);
@@ -284,9 +292,10 @@ class CSVdataModel {
 
   /**
    * Merges validated records into the model rows using the configured index keys.
-   * A record with an existing key keeps stored values for empty incoming fields and
-   * takes non-empty incoming values; a new key is appended. When several records
-   * share a key, the last one wins for each non-empty field.
+   * An existing key takes every incoming value, including empty ones, except fields
+   * declared in preserveEmptyFields, which keep their stored value when the incoming
+   * value is empty. A new key is appended. When several records share a key, the last
+   * one wins.
    * @param {Array<Object>} updates - Validated records to merge.
    * @returns {void}
    */
@@ -298,6 +307,9 @@ class CSVdataModel {
     );
     const isEmpty = (value) =>
       value === "" || value === null || value === undefined;
+    const preserved = new Set(
+      this.preserveEmptyFields.map((field) => toCamelCase(field)),
+    );
 
     updates.forEach((record) => {
       const key = createKey(record);
@@ -308,7 +320,7 @@ class CSVdataModel {
       } else {
         const merged = { ...this.rows[position] };
         Object.entries(record).forEach(([field, value]) => {
-          if (!isEmpty(value)) {
+          if (!isEmpty(value) || !preserved.has(field)) {
             merged[field] = value;
           }
         });

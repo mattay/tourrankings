@@ -126,13 +126,67 @@ describe("CSVdataModel.update()", () => {
     ]);
   });
 
-  test("keeps stored values for empty incoming fields, overwrites with non-empty ones and appends new keys", async () => {
+  test("clears a stored rank when an incoming result has an empty rank", async () => {
+    const model = createModel("result-correction", [
+      "1,Rider A,s1",
+      "2,Rider B,s2",
+    ]);
+
+    await model.update(
+      [
+        { stageUID: "s1", rank: "", rider: "Rider A" },
+        { stageUID: "s3", rank: 3, rider: "New Rider" },
+      ],
+      true,
+    );
+
+    expect(model.rows).toEqual([
+      { rank: "", rider: "Rider A", stageUID: "s1" },
+      { rank: 2, rider: "Rider B", stageUID: "s2" },
+      { rank: 3, rider: "New Rider", stageUID: "s3" },
+    ]);
+    expect(await model.read()).toEqual([
+      { rank: null, rider: "Rider A", stageUID: "s1" },
+      { rank: 2, rider: "Rider B", stageUID: "s2" },
+      { rank: 3, rider: "New Rider", stageUID: "s3" },
+    ]);
+  });
+
+  test("clears stored values for empty incoming fields by default, overwrites non-empty ones and appends new keys", async () => {
     const model = createModel(
       "merge-empty",
       ["Rider A,X,s1", "Rider B,Z,s2", "Rider C,W,s3"],
       ["stageUID"],
       riderHeaders,
     );
+
+    await model.update(
+      [
+        { stageUID: "s1", rider: "Rider A", nationality: "" },
+        { stageUID: "s2", rider: "Rider B", nationality: "Y" },
+        { stageUID: "s4", rider: "Rider D", nationality: "V" },
+      ],
+      true,
+    );
+
+    const expected = [
+      { rider: "Rider A", nationality: "", stageUID: "s1" },
+      { rider: "Rider B", nationality: "Y", stageUID: "s2" },
+      { rider: "Rider C", nationality: "W", stageUID: "s3" },
+      { rider: "Rider D", nationality: "V", stageUID: "s4" },
+    ];
+    expect(model.rows).toEqual(expected);
+    expect(await model.read()).toEqual(expected);
+  });
+
+  test("preserves declared fields when incoming values are empty", async () => {
+    const model = createModel(
+      "preserve-declared",
+      ["Rider A,X,s1", "Rider B,Z,s2", "Rider C,W,s3"],
+      ["stageUID"],
+      riderHeaders,
+    );
+    model.preserveEmptyFields = ["nationality"];
 
     await model.update(
       [
@@ -153,7 +207,7 @@ describe("CSVdataModel.update()", () => {
     expect(await model.read()).toEqual(expected);
   });
 
-  test("treats null and undefined incoming fields as empty", async () => {
+  test("treats null and undefined incoming fields as empty values that overwrite stored values", async () => {
     const model = createModel(
       "merge-nullish",
       ["Rider A,X,s1", "Rider B,Z,s2"],
@@ -166,8 +220,16 @@ describe("CSVdataModel.update()", () => {
       true,
     );
 
-    expect(model.rows).toEqual([
-      { rider: "Rider A", nationality: "X", stageUID: "s1" },
+    expect(model.rows[0].rider).toBeNull();
+    expect(model.rows[0].nationality).toBeUndefined();
+    expect(Object.hasOwn(model.rows[0], "nationality")).toBe(true);
+    expect(model.rows[1]).toEqual({
+      rider: "Rider B",
+      nationality: "Z",
+      stageUID: "s2",
+    });
+    expect(await model.read()).toEqual([
+      { rider: "", nationality: "", stageUID: "s1" },
       { rider: "Rider B", nationality: "Z", stageUID: "s2" },
     ]);
   });

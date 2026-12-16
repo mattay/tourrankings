@@ -204,6 +204,8 @@ This produces a timestamped tarball (`tourrankings-<env>-backup-<timestamp>.tar.
 - [ ] Rollback plan prepared
 - [ ] Release PR includes the `package.json` bump and `CHANGELOG.md`
 - [ ] Release tag workflow created `v<version>` after merge
+- [ ] Season set explicitly for the upcoming season (see [Season configuration](#season-season--start_season)); do not rely on the current-year fallback
+- [ ] New season calendar published and first race visible before switching `SEASON`
 
 ## Environment Variables
 
@@ -216,6 +218,30 @@ This produces a timestamped tarball (`tourrankings-<env>-backup-<timestamp>.tar.
 - `NODE_OPTIONS`: Memory allocation
 - `PORT`: Server port (8080)
 - `DATA_DIR`: CSV storage location
+
+### Season (`SEASON` / `START_SEASON`)
+
+The scraper resolves the race season from `SEASON` and falls back to the
+current calendar year when it is unset or empty. In December that fallback is
+still the old season, so the first race of the coming season would be missed.
+
+Before the new season's first race — normally the Tour Down Under in January —
+set the production `SEASON` variable explicitly to the new year. For example,
+for the 2027 season:
+
+```bash
+fly secrets set SEASON=2027 --app tourrankings
+```
+
+This is a manual deployment step for the operator; it is not applied by the
+release or deploy workflow. Timing matters: only switch `SEASON` once the new
+season's calendar is published and the first race is actually visible on
+ProCyclingStats. Setting it earlier makes the scraper look for races that are
+not listed yet.
+
+`START_SEASON` is optional and only needed when backfilling a range of years
+(scraping runs from `START_SEASON` to the current year). Leave it unset for
+normal single-season scraping.
 
 ## Cost Optimization
 

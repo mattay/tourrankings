@@ -338,16 +338,42 @@ function stagesInRaces(raceStages, races) {
 }
 
 /**
+ * Check whether stored stage results cover the race's startlist.
+ *
+ * @param {Array<RaceStageResultsData>} rankings - Stored stage result rows.
+ * @param {number} expectedStarters - Number of riders in the race startlist.
+ * @returns {boolean} True when the stored results are complete.
+ */
+function resultsAreComplete(rankings, expectedStarters) {
+  if (expectedStarters > 0) {
+    return rankings.length >= expectedStarters;
+  }
+  // Without a startlist, any stored result is the best completeness signal.
+  return rankings.length > 0;
+}
+
+/**
+ * Find stages that still need polling. A stage stays eligible while its
+ * results are incomplete, up to a final cutoff after the race has ended.
  *
  * @param {Races} races - The Races object
  * @param {RaceStages} raceStages - The RaceStages object
  * @param {RaceStageResults} raceStageResults - The RaceStageResults object
- * @returns {Array<string>} - Array of RaceWithStages objects
+ * @param {number} [year] - Season to process (defaults to the current season).
+ * @param {import('../models/raceRiders/raceRiders').RaceRiders} [raceRiders] - Startlist model used to judge completeness.
+ * @returns {Array<string>} Stage UIDs that still need polling.
  */
-function stagesWithoutResults(races, raceStages, raceStageResults, year) {
+export function stagesWithoutResults(
+  races,
+  raceStages,
+  raceStageResults,
+  year,
+  raceRiders,
+) {
   const today = new Date();
   const raceSeason = year !== undefined ? year : getSeason();
   const pollOffsetDays = parseNumber(process.env.RESULTS_POLL_START_OFFSET, 1);
+  const gracePeriodDays = parseNumber(process.env.STAGE_GRACE_PERIOD, 1);
 
   const races_past = races.past(raceSeason);
   const races_inProgress = races.inProgress(today);
@@ -359,23 +385,31 @@ function stagesWithoutResults(races, raceStages, raceStageResults, year) {
   // Normalize today to midnight (ignore time)
   today.setHours(0, 0, 0, 0);
 
-  return seasonRaces
-    .flatMap((race) => race.stages)
-    .filter((stage) => {
-      const stageDate = new Date(stage.date);
+  return seasonRaces.flatMap((race) =>
+    (race.stages ?? [])
+      .filter((stage) => {
+        const stageDate = new Date(stage.date);
+        if (isNaN(stageDate.getTime())) return false;
 
-      // Start polling 1 day before stage date
-      const pollStartDate = new Date(stageDate);
-      pollStartDate.setDate(pollStartDate.getDate() - pollOffsetDays);
+        // Start polling before the stage date (configurable offset)
+        const pollStartDate = new Date(stageDate);
+        pollStartDate.setDate(pollStartDate.getDate() - pollOffsetDays);
+        if (today < pollStartDate) return false;
 
-      // Check if we should poll: today >= poll start date AND results not yet found
-      const shouldPoll = today >= pollStartDate;
-      const hasResults =
-        raceStageResults.getStageRankings(stage.stageUID).length > 0;
+        // Stop polling finished races once the grace period has elapsed
+        const finalDate = race.endDate ? new Date(race.endDate) : stageDate;
+        if (isNaN(finalDate.getTime())) return false;
+        finalDate.setDate(finalDate.getDate() + gracePeriodDays);
+        if (today > finalDate) return false;
 
-      return shouldPoll && !hasResults;
-    })
-    .map((stage) => stage.stageUID);
+        const rankings =
+          raceStageResults.getStageRankings(stage.stageUID) ?? [];
+        const starters = raceRiders?.ridersInRace(race.raceUID)?.length ?? 0;
+
+        return !resultsAreComplete(rankings, starters);
+      })
+      .map((stage) => stage.stageUID),
+  );
 }
 
 /**
@@ -599,6 +633,7 @@ async function updateStageResults(
     models.raceStages,
     models.raceStageResults,
     year,
+    models.raceRiders,
   );
 
   for (const stage of stagesRequireResults) {

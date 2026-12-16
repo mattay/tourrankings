@@ -1,4 +1,5 @@
 import { fetchHtmlWithCache } from "@scrappers/html/fetch";
+import { getCacheTtl } from "@scrappers/html";
 import { CONFIG } from "@scrappers/html/config";
 import { htmlDOM } from "@scrappers/html/domParser";
 import { sleep } from "@utils/utils";
@@ -1179,6 +1180,19 @@ export function extractStageClassificationResultsFromHTML(
 }
 
 /**
+ * Derives the HTML cache TTL from the stage date.
+ * Live/upcoming stages get the short TTL; results older than the grace
+ * period are final and get the long TTL.
+ *
+ * @param {StageDetails} stageDetails - Stage being scraped
+ * @returns {number} TTL in milliseconds
+ */
+function getStageResultsTtl(stageDetails) {
+  const stageDate = stageDetails?.date ?? null;
+  return getCacheTtl(stageDate, stageDate);
+}
+
+/**
  * Scrape race stage results from ProCyclingStats
  * @param {string} race - Race name
  * @param {StageDetails} stageDetails - Stage details
@@ -1190,9 +1204,10 @@ export async function scrapeRaceStageResults(race, stageDetails) {
     stageDetails.stage === 0 ? "prologue" : `stage-${stageDetails.stage}`;
   const url = `https://www.procyclingstats.com/race/${race}/${stageDetails.year}/${urlStage}`;
   const cachePattern = `${race}-${stageDetails.year}-${urlStage}`;
+  const ttl = getStageResultsTtl(stageDetails);
 
   try {
-    const htmlContent = await fetchHtmlWithCache(url, { cachePattern });
+    const htmlContent = await fetchHtmlWithCache(url, { cachePattern, ttl });
     if (!htmlContent.fromCache) {
       await sleep(CONFIG.wait);
     }

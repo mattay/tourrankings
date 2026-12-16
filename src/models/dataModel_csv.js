@@ -283,17 +283,29 @@ class CSVdataModel {
   }
 
   /**
-   * Compares two lists of objects and returns entries in list B that do not exist in list A based on specified keys.
-   * @param {Array<Object>} updates - The first list of objects.
-   * @returns {Array<Object>} The list of new entries in list B that do not exist in list A.
+   * Merges validated records into the model rows using the configured index keys.
+   * A record with an existing key replaces that row in place; a new key is appended.
+   * When several records share a key, the last one wins.
+   * @param {Array<Object>} updates - Validated records to merge.
+   * @returns {void}
    */
-  #newEntries(updates) {
+  #upsertRows(updates) {
     // Helper function to create a key string from the specified keys
     const createKey = (item) => this.indexOn.map((key) => item[key]).join("|");
-    // Create a set of keys from list A for quick lookup
-    const indexed = new Set(this.rows.map(createKey));
-    // Filter list B to find entries not present in setA
-    return updates.filter((record) => !indexed.has(createKey(record)));
+    const index = new Map(
+      this.rows.map((row, position) => [createKey(row), position]),
+    );
+
+    updates.forEach((record) => {
+      const key = createKey(record);
+      const position = index.get(key);
+      if (position === undefined) {
+        index.set(key, this.rows.length);
+        this.rows.push(record);
+      } else {
+        this.rows[position] = record;
+      }
+    });
   }
 
   /**
@@ -322,7 +334,7 @@ class CSVdataModel {
       }
     });
 
-    this.rows = [...this.rows, ...this.#newEntries(validated)];
+    this.#upsertRows(validated);
     this.sortRows();
     const writePromise = this.write();
 

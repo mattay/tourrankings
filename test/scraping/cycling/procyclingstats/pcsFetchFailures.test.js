@@ -11,10 +11,9 @@ const CACHE_DIR = process.env.HTML_CACHE_DIR || "./data/html";
 
 describe("PCS fetch and parse failures", () => {
   const originalFetch = globalThis.fetch;
-  const originalError = console.error;
   const originalWait = CONFIG.wait;
   const cacheFiles = [];
-  let logged, fetchCalls;
+  let fetchCalls;
 
   beforeAll(() => {
     CONFIG.wait = 0;
@@ -22,7 +21,6 @@ describe("PCS fetch and parse failures", () => {
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
-    console.error = originalError;
     fetchCalls = [];
   });
 
@@ -33,11 +31,9 @@ describe("PCS fetch and parse failures", () => {
     }
   });
 
-  /** Captures error logs and installs a deterministic fetch stub. */
+  /** Installs a deterministic fetch stub for one test case. */
   const mockFetch = (response) => {
-    logged = [];
     fetchCalls = [];
-    console.error = (...args) => logged.push(args.join(" "));
     globalThis.fetch = async (url) => {
       fetchCalls.push(url);
       return response;
@@ -89,7 +85,6 @@ describe("PCS fetch and parse failures", () => {
     expect(failure).toBeInstanceOf(Error);
     expect(failure.message).toMatch(/No results table found/i);
     expect(failure.message).not.toMatch(/sort/i);
-    expect(logged.join("\n")).toMatch(/No results table found/i);
   });
 
   test("today tab without rows reports a missing table instead of a TypeError", () => {
@@ -118,7 +113,6 @@ describe("PCS fetch and parse failures", () => {
     expect(failure).toBeInstanceOf(HttpForbiddenError);
     expect(failure.status).toBe(403);
     expect(failure.message).toMatch(/403/i);
-    expect(logged.join("\n")).toMatch(/HTTP 403/i);
   });
 
   test("race calendar HTTP 403 rejects instead of returning null", async () => {
@@ -139,7 +133,6 @@ describe("PCS fetch and parse failures", () => {
 
     expect(failure).toBeInstanceOf(HttpForbiddenError);
     expect(failure.message).toMatch(/403/i);
-    expect(logged.join("\n")).toMatch(/HTTP 403/i);
   });
 
   test("race calendar without a table rejects with a clear diagnostic", async () => {

@@ -3,7 +3,6 @@ import compression from "compression";
 import cookieParser from "cookie-parser";
 import crypto from "crypto";
 import setupSecurityMiddleware from "@server/middleware/security";
-import errorHandler from "@server/middleware/errorHandler";
 import sessionCookieMiddleware from "@server/middleware/sessionCookie";
 import { logOut } from "@utils/logging";
 import { logRequest } from "@server/logging";
@@ -18,7 +17,6 @@ import config from "@server/config";
  * - Parses JSON and URL-encoded request bodies.
  * - (Optionally) compresses responses using gzip (Brotli not supported in Bun as of 2025-03-17).
  * - Applies custom security middleware.
- * - Registers centralized error handling as the last middleware.
  *
  * @param {import('express').Application} app - The Express application instance to configure.
  * @returns {void}
@@ -96,6 +94,4 @@ export default function setupMiddleware(app) {
   // Apply security middleware (custom)
   setupSecurityMiddleware(app);
 
-  // Apply error handling middleware (should be the last middleware)
-  app.use(errorHandler);
 }

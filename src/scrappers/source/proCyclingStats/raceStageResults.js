@@ -1223,8 +1223,10 @@ export function extractStageClassificationResultsFromHTML(
     if (!hasResults) {
       const stage = `${stageDetails?.year ?? "?"} stage ${stageDetails?.stage ?? "?"}`;
       const message = `No results table found for ${stageDetails?.stageUID ?? stage} - the stage may not have results yet`;
+      const error = new Error(message);
+      error.code = "PENDING_RESULTS";
       logError("PCS Stage Results", message, null, { stage });
-      throw new Error(message);
+      throw error;
     }
   }
 
@@ -1234,23 +1236,24 @@ export function extractStageClassificationResultsFromHTML(
 }
 
 /**
- * Derives the HTML cache TTL from the stage date.
- * Live/upcoming stages get the short TTL; results older than the grace
- * period are final and get the long TTL.
+ * Derives the HTML cache TTL from the stage date and the race end date.
+ * Stages in an ongoing race get the short TTL; once the race is over its
+ * grace period the results are final and get the long TTL.
  *
  * @param {StageDetails} stageDetails - Stage being scraped
+ * @param {{ raceEndDate?: string|null }} [options] - Race context for TTL calculation
  * @returns {number} TTL in milliseconds
  */
-function getStageResultsTtl(stageDetails) {
+function getStageResultsTtl(stageDetails, options = {}) {
   const stageDate = stageDetails?.date ?? null;
-  return getCacheTtl(stageDate, stageDate);
+  return getCacheTtl(stageDate, options.raceEndDate ?? stageDate);
 }
 
 /**
  * Scrape race stage results from ProCyclingStats
  * @param {string} race - Race name
  * @param {StageDetails} stageDetails - Stage details
- * @param {{ forceRefresh?: boolean }} [options] - Options for the scrape
+ * @param {{ forceRefresh?: boolean, raceEndDate?: string|null }} [options] - Options for the scrape
  * @returns {Promise<StageResults>} Stage results
  * @throws {Error} Throws if the response is empty, results are missing or network/parsing fails
  */
@@ -1259,7 +1262,7 @@ export async function scrapeRaceStageResults(race, stageDetails, options = {}) {
     stageDetails.stage === 0 ? "prologue" : `stage-${stageDetails.stage}`;
   const url = `https://www.procyclingstats.com/race/${race}/${stageDetails.year}/${urlStage}`;
   const cachePattern = `${race}-${stageDetails.year}-${urlStage}`;
-  const ttl = getStageResultsTtl(stageDetails);
+  const ttl = getStageResultsTtl(stageDetails, options);
 
   try {
     const htmlContent = await fetchHtmlWithCache(url, {

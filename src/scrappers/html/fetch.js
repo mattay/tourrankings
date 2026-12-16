@@ -2,6 +2,23 @@ import { generateCacheKey, readFromCache, writeToCache } from "./cache";
 import { CONFIG } from "./config";
 
 /**
+ * Raised when a host refuses a request with HTTP 403.
+ * Kept distinct from generic fetch errors so callers can surface a clear
+ * failure instead of treating the page as empty or successful.
+ */
+export class HttpForbiddenError extends Error {
+  /**
+   * @param {string} url - The URL that was refused
+   */
+  constructor(url) {
+    super(`HTTP 403 (Forbidden) while fetching ${url}`);
+    this.name = "HttpForbiddenError";
+    this.status = 403;
+    this.url = url;
+  }
+}
+
+/**
  * @typedef {Object} FetchOptions
  * @property {number} [timeout] - Timeout in milliseconds for the fetch request
  * @property {Record<string,string>} [headers] - Headers to include in the fetch request
@@ -30,6 +47,11 @@ export async function fetchHtml(url, options = {}) {
       signal: controller.signal,
     });
 
+    // A 403 is a refusal (e.g. PCS anti-bot); retrying immediately would not
+    // help and risks further blocking, so surface it as a distinct failure.
+    if (response.status === 403) {
+      throw new HttpForbiddenError(url);
+    }
     if (!response.ok) {
       throw new Error(`HTTP ${response.status} while fetching ${url}`);
     }
@@ -45,6 +67,9 @@ export async function fetchHtml(url, options = {}) {
         `Timeout of ${timeout}ms exceeded while fetching ${url}`,
         { cause: error },
       );
+    }
+    if (error instanceof HttpForbiddenError) {
+      throw error;
     }
     throw new Error(`fetchHtml failed for ${url}: ${error?.message ?? error}`, {
       cause: error,

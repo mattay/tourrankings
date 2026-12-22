@@ -108,6 +108,32 @@ describe("CSVdataModel.update()", () => {
       { rank: 3, rider: "New Rider", stageUID: "s1" },
     ]);
   });
+  test("keeps distinct composite keys that collide under delimiter join", async () => {
+    const model = createModel(
+      "delimiter-collision",
+      ["1,A|B,s1", "2,A,B|s1"],
+      ["rider", "stageUID"],
+    );
+
+    // (rider="A|B", stageUID="s1") and (rider="A", stageUID="B|s1") both
+    // joined to "A|B|s1" under the old key builder. Both rows must remain.
+    await model.update(
+      [
+        { rider: "A|B", stageUID: "s1", rank: 10 },
+        { rider: "A", stageUID: "B|s1", rank: 20 },
+      ],
+      true,
+    );
+
+    expect(model.rows).toHaveLength(2);
+    expect(model.rows).toEqual(
+      expect.arrayContaining([
+        { rider: "A|B", stageUID: "s1", rank: 10 },
+        { rider: "A", stageUID: "B|s1", rank: 20 },
+      ]),
+    );
+  });
+
 
   test("still rejects updates without all index keys", async () => {
     const model = createModel("validation", ["1,Old Rider,s1"]);
@@ -231,6 +257,55 @@ describe("CSVdataModel.update()", () => {
     expect(await model.read()).toEqual([
       { rider: "", nationality: "", stageUID: "s1" },
       { rider: "Rider B", nationality: "Z", stageUID: "s2" },
+    ]);
+  });
+});
+
+describe("team jersey upsert", () => {
+  test("rewritten team row stores the scraped jersey under jerseyImagePcsUrl", async () => {
+    const model = createModel(
+      "team-jersey",
+      ["2026,t1,Team A,WT,url,old-jersey.png,p1,n1"],
+      ["teamPcsId"],
+      [
+        "Year",
+        "Team Pcs Id",
+        "Name",
+        "Classification",
+        "Pcs Url",
+        "Jersey Image Pcs Url",
+        "Previous Pcs Id",
+        "Next Pcs Id",
+      ],
+    );
+
+    // Mirrors updateRace: the scraped jerseyImageUrl is persisted as
+    // jerseyImagePcsUrl, and metadata the scraper does not own stays intact.
+    await model.update(
+      [
+        {
+          year: 2026,
+          teamPcsId: "t1",
+          name: "Team A",
+          classification: "WT",
+          pcsUrl: "url2",
+          jerseyImagePcsUrl: "new-jersey.png",
+        },
+      ],
+      true,
+    );
+
+    expect(model.rows).toEqual([
+      {
+        year: 2026,
+        teamPcsId: "t1",
+        name: "Team A",
+        classification: "WT",
+        pcsUrl: "url2",
+        jerseyImagePcsUrl: "new-jersey.png",
+        previousPcsId: "p1",
+        nextPcsId: "n1",
+      },
     ]);
   });
 });

@@ -301,7 +301,11 @@ class CSVdataModel {
    */
   #upsertRows(updates) {
     // Helper function to create a key string from the specified keys
-    const createKey = (item) => this.indexOn.map((key) => item[key]).join("|");
+    // Encode each index value separately so tuples cannot collide across the
+    // delimiter (["a|b", "c"] and ["a", "b|c"]). String() preserves the
+    // existing equivalence between numeric and string values.
+    const createKey = (item) =>
+      JSON.stringify(this.indexOn.map((key) => String(item[key])));
     const index = new Map(
       this.rows.map((row, position) => [createKey(row), position]),
     );

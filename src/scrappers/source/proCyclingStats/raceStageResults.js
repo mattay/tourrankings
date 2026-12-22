@@ -882,14 +882,17 @@ function extractTableCellContent(cell) {
  * @param {Element} htmlDOM - The HTML DOM element containing the classification table.
  * @param {StageDetails} stageDetails - The details of the stage.
  * @param {ColumnSchema} [schema] - Schema defining expected column data-code values for validation.
- *   If provided, the table is validated against the schema before extraction; mismatches cause early return.
+ * @param {{ schemaRejected?: boolean }} [state] - Collector set when a table fails schema validation.
  * @returns {Array} An array of classification table data.
  */
-function extractClassificationTable(htmlDOM, stageDetails, schema) {
+function extractClassificationTable(htmlDOM, stageDetails, schema, state = {}) {
   const columns = columnHeader(htmlDOM, DOM_SELECTORS.table.headers);
 
-  // Validate table schema if provided
+  // Validate table schema if provided. A schema mismatch means the source
+  // structure is not recognised — record it so callers can distinguish a
+  // parsing failure from a stage whose results are merely unpublished.
   if (schema && !validateTableSchema(columns, schema)) {
+    state.schemaRejected = true;
     logOut(
       "PCS Stage Results",
       "Schema validation failed; skipping table extraction for this section.",
@@ -983,6 +986,7 @@ function extractClassificationTable(htmlDOM, stageDetails, schema) {
  * @param {Array} classificationsList - An array of classification names.
  * @param {StageDetails} stageDetails - Details about the stage.
  * @param {string} selector - The CSS selector for the table element.
+ * @param {{ schemaRejected?: boolean }} [state] - Collector for schema validation failures.
  * @returns {Object} An object containing classification results.
  */
 export function classificationResults(
@@ -990,6 +994,7 @@ export function classificationResults(
   classificationsList,
   stageDetails,
   selector = DOM_SELECTORS.classificationResult,
+  state = {},
 ) {
   if (!["Prologue", "ITT", "TTT", ""].includes(stageDetails.stageType)) {
     logOut(
@@ -1042,6 +1047,7 @@ export function classificationResults(
             generalTable,
             stageDetails,
             EXPECTED_COLUMN_SCHEMAS[classification]?.general,
+            state,
           );
       } else {
         logOut(
@@ -1117,6 +1123,7 @@ export function classificationResults(
             table,
             stageDetails,
             EXPECTED_COLUMN_SCHEMAS[classification]?.today,
+            state,
           );
 
           for (let i = 0; i < tableData.length; i++) {
@@ -1207,10 +1214,13 @@ export function extractStageClassificationResultsFromHTML(
 
   // Collect Tabs Listed -> Make no assumptions about tab structure
   const classificationList = getClassificationsFromTabs(pageDOM);
+  const parseState = { schemaRejected: false };
   const stageClassificationResults = classificationResults(
     pageDOM,
     classificationList,
     stageDetails,
+    DOM_SELECTORS.classificationResult,
+    parseState,
   );
 
   // A valid stage page must contain at least one populated general table.
@@ -1222,6 +1232,21 @@ export function extractStageClassificationResultsFromHTML(
     );
     if (!hasResults) {
       const stage = `${stageDetails?.year ?? "?"} stage ${stageDetails?.stage ?? "?"}`;
+      // Only a recognised stage page with unpublished results is pending.
+      // Missing tabs or schema-rejected tables are parsing failures.
+      const recognisedStagePage =
+        classificationList.length > 0 &&
+        pageDOM.querySelectorAll(DOM_SELECTORS.classificationResult).length > 0;
+      if (!recognisedStagePage) {
+        const message = `Unrecognised stage page for ${stageDetails?.stageUID ?? stage} - missing classification tabs or result containers`;
+        logError("PCS Stage Results", message, null, { stage });
+        throw new Error(message);
+      }
+      if (parseState.schemaRejected) {
+        const message = `Schema mismatch in stage results for ${stageDetails?.stageUID ?? stage} - source structure not recognised`;
+        logError("PCS Stage Results", message, null, { stage });
+        throw new Error(message);
+      }
       const message = `No results table found for ${stageDetails?.stageUID ?? stage} - the stage may not have results yet`;
       const error = new Error(message);
       error.code = "PENDING_RESULTS";

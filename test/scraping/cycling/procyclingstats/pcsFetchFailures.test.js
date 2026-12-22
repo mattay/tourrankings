@@ -73,11 +73,14 @@ describe("PCS fetch and parse failures", () => {
   const trackCache = (cachePattern) => {
     cacheFiles.push(join(CACHE_DIR, `${generateCacheKey(cachePattern)}.html`));
   };
+  /** Minimal stage-page markup with tabs and result containers but no rows. */
+  const pendingStageHtml = () =>
+    `<html><body><div class="page-content"><ul class="resultTabs"><li><a>GC</a></li></ul></div><div id="resultsCont"><div class="resTab"><div class="general"></div></div></div></body></html>`;
 
-  test("missing results table rejects with a clear diagnostic", async () => {
+  test("missing results table on a recognised stage page is pending", async () => {
     const details = makeStageDetails("missing-table");
     trackCache(`${details.raceUID}-2026-stage-1`);
-    mockFetch(htmlResponse("<html><body>No results yet</body></html>"));
+    mockFetch(htmlResponse(pendingStageHtml()));
 
     let failure;
     try {
@@ -92,6 +95,24 @@ describe("PCS fetch and parse failures", () => {
     expect(failure.code).toBe("PENDING_RESULTS");
   });
 
+  test("page without stage structure is a parsing failure, not pending", () => {
+    const details = makeStageDetails("no-stage-structure");
+
+    let failure;
+    try {
+      extractStageClassificationResultsFromHTML(
+        "<html><body>No results yet</body></html>",
+        details,
+      );
+    } catch (error) {
+      failure = error;
+    }
+
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure.message).toMatch(/Unrecognised stage page/i);
+    expect(failure.code).toBeUndefined();
+  });
+
   test("today tab without rows reports a missing table instead of a TypeError", () => {
     const tables = {
       gc: { general: [{ rnk: "1", time: "0:01" }] },
@@ -103,15 +124,28 @@ describe("PCS fetch and parse failures", () => {
     );
   });
 
+  test("schema mismatch is a parsing failure, not pending", () => {
+    const details = makeStageDetails("schema-mismatch");
+    const html = `<html><body><div class="page-content"><ul class="resultTabs"><li><a>GC</a></li></ul></div><div id="resultsCont"><div class="resTab"><div class="general"><table><thead><th data-code="unexpected">X</th></thead><tbody><tr><td>1</td></tr></tbody></table></div></div></div></body></html>`;
+
+    let failure;
+    try {
+      extractStageClassificationResultsFromHTML(html, details);
+    } catch (error) {
+      failure = error;
+    }
+
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure.message).toMatch(/Schema mismatch/i);
+    expect(failure.code).toBeUndefined();
+  });
+
   test("distinguishes pending results from malformed tables", () => {
     const details = makeStageDetails("pending-vs-malformed");
 
     let pendingFailure;
     try {
-      extractStageClassificationResultsFromHTML(
-        "<html><body>Stage results are not published yet.</body></html>",
-        details,
-      );
+      extractStageClassificationResultsFromHTML(pendingStageHtml(), details);
     } catch (error) {
       pendingFailure = error;
     }

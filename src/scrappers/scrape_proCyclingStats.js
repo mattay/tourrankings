@@ -564,7 +564,10 @@ async function updateStageResults(models, year) {
 
     let stageResults;
     try {
-      stageResults = await scrapeRaceStageResults(race, stageDetails);
+      const raceEndDate = models.races.raceUID(race)?.endDate ?? null;
+      stageResults = await scrapeRaceStageResults(race, stageDetails, {
+        raceEndDate,
+      });
       if (!stageResults) {
         logOut("Main", `Scrape Stage Results: No results found for ${stage}`);
         continue;

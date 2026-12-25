@@ -233,6 +233,37 @@ describe("CSVdataModel.update()", () => {
     expect(await model.read()).toEqual(expected);
   });
 
+  test("leaves the existing CSV intact when the atomic replace fails", async () => {
+    const model = createModel("atomic-write", ["1,Original Rider,s1"], [
+      "stageUID",
+    ]);
+    await model.read();
+    const originalRename = fs.renameSync;
+    fs.renameSync = () => {
+      throw new Error("rename failed");
+    };
+
+    try {
+      let failure;
+      try {
+        await model.update(
+          [{ stageUID: "s1", rank: 2, rider: "Updated Rider" }],
+          true,
+        );
+      } catch (error) {
+        failure = error;
+      }
+
+      expect(failure?.message).toBe("rename failed");
+      expect(fs.readFileSync(model.filePath, "utf8")).toBe(
+        "Rank,Rider,Stage UID\n1,Original Rider,s1\n",
+      );
+      expect(fs.existsSync(`${model.filePath}.tmp`)).toBe(false);
+    } finally {
+      fs.renameSync = originalRename;
+    }
+  });
+
   test("treats null and undefined incoming fields as empty values that overwrite stored values", async () => {
     const model = createModel(
       "merge-nullish",

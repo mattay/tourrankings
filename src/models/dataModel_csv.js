@@ -253,20 +253,19 @@ class CSVdataModel {
         const rowData = columns.map((column) => row[column]).join(",");
         csvContent += `${rowData}\n`;
       });
+      const tempPath = `${this.filePath}.tmp`;
       try {
-        fs.writeFileSync(this.filePath, csvContent, "utf8");
-        // logOut(
-        //   this.constructor.name,
-        //   `Wrote to ${this.filePath} ${fs.existsSync(this.filePath)}`,
-        //   "debug",
-        // );
+        fs.writeFileSync(tempPath, csvContent, "utf8");
+        fs.renameSync(tempPath, this.filePath);
       } catch (error) {
+        if (fs.existsSync(tempPath)) fs.rmSync(tempPath, { force: true });
         logError(
           this.constructor.name,
           `Failed to write to ${this.filePath}`,
           error,
         );
         reject(error);
+        return;
       }
       resolve();
     });

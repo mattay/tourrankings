@@ -1,10 +1,13 @@
 import { expect, test, describe, beforeAll, afterAll, afterEach } from "bun:test";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
 import { fetchHtmlWithCache } from "@scrappers/html/fetch";
 import { generateCacheKey } from "@scrappers/html/cache";
 import { CONFIG } from "@scrappers/html/config";
-import { scrapeRaceStageResults } from "src/scrappers/source/proCyclingStats/raceStageResults";
+import {
+  scrapeRaceStageResults,
+  resolveRaceEndDate,
+} from "src/scrappers/source/proCyclingStats/raceStageResults";
 import { scrapeRaces } from "src/scrappers/source/proCyclingStats/races";
 
 const CACHE_DIR = process.env.HTML_CACHE_DIR || "./data/html";
@@ -214,6 +217,68 @@ describe("HTML cache TTL", () => {
       { forceRefresh: true },
     );
 
+    expect(fetchCalls.length).toBe(1);
+    expect(Object.keys(results).length).toBeGreaterThan(0);
+  });
+
+  test("resolves the race end date with the full stage race UID", () => {
+    const races = {
+      raceUID: (uid) =>
+        uid === "test-race:2026" ? { endDate: "2026-07-27" } : null,
+    };
+
+    expect(
+      resolveRaceEndDate(races, {
+        raceUID: "test-race:2026",
+        stageUID: "test-race:2026:1",
+      }),
+    ).toBe("2026-07-27");
+    expect(
+      resolveRaceEndDate(races, { raceUID: "other-race:2026" }),
+    ).toBeNull();
+  });
+
+  test("does not cache a pending-results page", async () => {
+    const race = `ttl-pending-${Date.now()}`;
+    const year = new Date().getFullYear();
+    const stage = 1;
+    const cachePattern = `${race}-${year}-stage-${stage}`;
+    const filePath = join(CACHE_DIR, `${generateCacheKey(cachePattern)}.html`);
+    seededFiles.push(filePath);
+    rmSync(filePath, { force: true });
+
+    const pendingHtml =
+      '<html><body><div class="page-content"><ul class="resultTabs"><li><a>GC</a></li></ul></div><div id="resultsCont"><div class="resTab"><div class="general"></div></div></div></body></html>';
+    const stageDetails = {
+      stageUID: `${race}:${year}:${stage}`,
+      raceUID: `${race}:${year}`,
+      year,
+      date: new Date().toISOString().slice(0, 10),
+      stage,
+      stageType: "",
+    };
+
+    mockFetch(pendingHtml);
+    let pendingFailure;
+    try {
+      await scrapeRaceStageResults(race, stageDetails);
+    } catch (error) {
+      pendingFailure = error;
+    }
+
+    expect(pendingFailure?.code).toBe("PENDING_RESULTS");
+    expect(existsSync(filePath)).toBe(false);
+
+    fetchCalls = [];
+    globalThis.fetch = async (url) => {
+      fetchCalls.push(url);
+      return new Response(stageHtml, {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      });
+    };
+
+    const results = await scrapeRaceStageResults(race, stageDetails);
     expect(fetchCalls.length).toBe(1);
     expect(Object.keys(results).length).toBeGreaterThan(0);
   });

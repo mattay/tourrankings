@@ -96,6 +96,7 @@ import {
   scrapeRaceStartList,
   scrapeRaceStages,
   scrapeRaceStageResults,
+  resolveRaceEndDate,
 } from "./source/proCyclingStats";
 import { getSeason } from "./season";
 
@@ -564,7 +565,7 @@ async function updateStageResults(models, year) {
 
     let stageResults;
     try {
-      const raceEndDate = models.races.raceUID(race)?.endDate ?? null;
+      const raceEndDate = resolveRaceEndDate(models.races, stageDetails);
       stageResults = await scrapeRaceStageResults(race, stageDetails, {
         raceEndDate,
       });

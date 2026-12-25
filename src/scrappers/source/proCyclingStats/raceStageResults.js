@@ -1,5 +1,5 @@
 import { fetchHtmlWithCache, HttpForbiddenError } from "@scrappers/html/fetch";
-import { getCacheTtl } from "@scrappers/html";
+import { getCacheTtl, removeFromCache } from "@scrappers/html";
 import { CONFIG } from "@scrappers/html/config";
 import { htmlDOM } from "@scrappers/html/domParser";
 import { sleep } from "@utils/utils";
@@ -1275,6 +1275,19 @@ function getStageResultsTtl(stageDetails, options = {}) {
 }
 
 /**
+ * Resolves the owning race's end date for cache TTL calculation.
+ *
+ * @param {{ raceUID?: Function }} races - Races model
+ * @param {StageDetails} stageDetails - Stage being scraped
+ * @returns {string|null} Race end date or null when unavailable
+ */
+export function resolveRaceEndDate(races, stageDetails) {
+  const raceUID = stageDetails?.raceUID;
+  if (!raceUID) return null;
+  return races?.raceUID?.(raceUID)?.endDate ?? null;
+}
+
+/**
  * Scrape race stage results from ProCyclingStats
  * @param {string} race - Race name
  * @param {StageDetails} stageDetails - Stage details
@@ -1310,10 +1323,17 @@ export async function scrapeRaceStageResults(race, stageDetails, options = {}) {
       throw new Error(`Empty or invalid HTML response for ${url}`);
     }
 
-    return extractStageClassificationResultsFromHTML(
-      htmlContent.html,
-      stageDetails,
-    );
+    try {
+      return extractStageClassificationResultsFromHTML(
+        htmlContent.html,
+        stageDetails,
+      );
+    } catch (error) {
+      if (error?.code === "PENDING_RESULTS") {
+        removeFromCache(htmlContent.cacheKey);
+      }
+      throw error;
+    }
   } catch (exception) {
     if (exception instanceof HttpForbiddenError) {
       logError(

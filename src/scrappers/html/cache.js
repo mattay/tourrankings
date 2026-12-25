@@ -1,7 +1,7 @@
 import { logError } from "@utils/logging";
 import { parseBool, parseNumber } from "@utils/sanity";
 import { createHash } from "crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "fs";
 import { html_beautify } from "js-beautify";
 import { join } from "path";
 
@@ -169,6 +169,26 @@ export function cleanHtml(html) {
   return CACHE_CONFIG.beautify
     ? html_beautify(cleaned, BEAUTIFY_OPTIONS)
     : cleaned;
+}
+
+/**
+ * Removes a cached HTML file.
+ *
+ * @param {string} cacheKey - The cache key
+ * @returns {boolean} True when a cache file was removed
+ */
+export function removeFromCache(cacheKey) {
+  if (!CACHE_CONFIG.enabled) return false;
+  const filePath = getCacheFilePath(cacheKey);
+  if (!existsSync(filePath)) return false;
+
+  try {
+    unlinkSync(filePath);
+    return true;
+  } catch (error) {
+    logError("HTML Cache", `Failed to remove cache file ${filePath}`, error);
+    return false;
+  }
 }
 
 /**

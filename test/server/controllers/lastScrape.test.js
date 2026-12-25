@@ -6,6 +6,7 @@ import { statusOfLastScrape } from "../../../src/server/controllers/health/heart
 
 const COMPLETED_HEARTBEAT = "last-scrape.txt";
 const STARTED_HEARTBEAT = "last-scrape-started.txt";
+const LAST_COMPLETED_HEARTBEAT = "last-scrape-completed.txt";
 const THRESHOLD_MS = 60_000;
 
 async function withHeartbeatDir(run) {
@@ -105,6 +106,35 @@ describe("statusOfLastScrape", () => {
       const result = await readStatus(dir);
 
       expect(result.status).toBe("error");
+      expect(result.lastRunAt).toBeNull();
+    });
+  });
+
+  it("reports the last successful completion time after a failed heartbeat", async () => {
+    await withHeartbeatDir(async (dir) => {
+      const completedAt = new Date(Date.now() - 30_000);
+      await writeHeartbeat(
+        dir,
+        LAST_COMPLETED_HEARTBEAT,
+        "completed",
+        completedAt,
+      );
+      await writeHeartbeat(dir, COMPLETED_HEARTBEAT, "failed");
+
+      const result = await readStatus(dir);
+
+      expect(result.status).toBe("unhealthy");
+      expect(result.lastRunAt).toBe(completedAt.toISOString());
+    });
+  });
+
+  it("reports no last run time when a failed heartbeat has no recorded completion", async () => {
+    await withHeartbeatDir(async (dir) => {
+      await writeHeartbeat(dir, COMPLETED_HEARTBEAT, "failed");
+
+      const result = await readStatus(dir);
+
+      expect(result.status).toBe("unhealthy");
       expect(result.lastRunAt).toBeNull();
     });
   });

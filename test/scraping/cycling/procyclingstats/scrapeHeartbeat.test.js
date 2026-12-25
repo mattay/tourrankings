@@ -294,6 +294,19 @@ describe("scrape run heartbeat", () => {
     expect(exitCodes).toEqual([1]);
   });
 
+  it("attempts a failed heartbeat when the completed heartbeat write fails", async () => {
+    const exitCodes = [];
+    const labels = [];
+    const result = await runWithHeartbeat((label) => {
+      labels.push(label);
+      return label !== "completed";
+    }, exitCodes);
+
+    expect(result).toEqual({ failed: true, failures: 1 });
+    expect(exitCodes).toEqual([1]);
+    expect(labels).toEqual(["started", "completed", "failed"]);
+  });
+
   it("fails the run when the terminal heartbeat write throws", async () => {
     const exitCodes = [];
     const result = await runWithHeartbeat((label) => {
@@ -313,15 +326,15 @@ describe("quiet race collection", () => {
     process.env.FEATURE_DISABLED_RESULTS = "true";
   });
 
-  it("does not fail the run for an expected upcoming-race error", async () => {
+  it("fails the run for a persistence failure on an upcoming race", async () => {
     const exitCodes = [];
     const result = await runWithModels(
       makeFailingRaceModels(makeRace("upcoming"), "upcoming"),
       exitCodes,
     );
 
-    expect(result).toEqual({ failed: false, failures: 0 });
-    expect(exitCodes).toEqual([]);
+    expect(result).toEqual({ failed: true, failures: 1 });
+    expect(exitCodes).toEqual([1]);
   });
 
   it("fails the run for the same error on a past race", async () => {
@@ -349,7 +362,7 @@ describe("stage results recovery refresh", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0][2]).toEqual({
       forceRefresh: true,
-      raceEndDate: dateFromToday(-1),
+      raceEndDate: dateFromToday(0),
     });
   });
 
@@ -364,7 +377,7 @@ describe("stage results recovery refresh", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0][2]).toEqual({
       forceRefresh: false,
-      raceEndDate: dateFromToday(-1),
+      raceEndDate: dateFromToday(0),
     });
   });
 });
@@ -400,6 +413,40 @@ describe("collectRace failure policy", () => {
     });
 
     expect(run.failures).toBe(1);
+  });
+
+  it("records empty stage and startlist responses for a past race", async () => {
+    delete process.env.FEATURE_DISABLED_STARTLIST;
+    const run = { failures: 0 };
+    await collectRace(
+      "past",
+      YEAR,
+      null,
+      null,
+      false,
+      run,
+      async () => [],
+      async () => [],
+    );
+
+    expect(run.failures).toBe(2);
+  });
+
+  it("ignores empty stage and startlist responses for an upcoming race", async () => {
+    delete process.env.FEATURE_DISABLED_STARTLIST;
+    const run = { failures: 0 };
+    await collectRace(
+      "upcoming",
+      YEAR,
+      null,
+      null,
+      true,
+      run,
+      async () => [],
+      async () => [],
+    );
+
+    expect(run.failures).toBe(0);
   });
 });
 
@@ -455,6 +502,19 @@ describe("pending stage results", () => {
     );
     expect(heartbeat).toContain("completed");
     expect(heartbeat).not.toContain("failed");
+  });
+
+  it("fails the run when the stage scraper returns null", async () => {
+    const exitCodes = [];
+    const result = await run(async () => null, exitCodes);
+
+    expect(result).toEqual({ failed: true, failures: 1 });
+    expect(exitCodes).toEqual([1]);
+    const heartbeat = await fs.readFile(
+      path.join(logDir, "last-scrape.txt"),
+      "utf8",
+    );
+    expect(heartbeat).toContain("failed");
   });
 
   it("fails the run for malformed results", async () => {

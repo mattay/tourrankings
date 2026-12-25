@@ -247,6 +247,7 @@ const DEBUG_MEMORY = parseBool(process.env.DEBUG_MEMORY, false);
  * @param {boolean} [quiet=false] - Suppress expected errors for future races.
  * @param {ScrapeRun} run - Failure tracker for this scrape run.
  * @param {Function} [scrapeStagesFn] - Stage scraper override (tests).
+ * @param {Function} [scrapeStartListFn] - Startlist scraper override (tests).
  * @returns {Promise<CollectedRaceData>} CollectedRaceData - Object containing stages, teams, and riders data
  */
 export async function collectRace(
@@ -257,6 +258,7 @@ export async function collectRace(
   quiet = false,
   run,
   scrapeStagesFn = scrapeRaceStages,
+  scrapeStartListFn = scrapeRaceStartList,
 ) {
   /** @type {Array<ScrapedRaceStage>} */
   const stages = [];
@@ -279,8 +281,10 @@ export async function collectRace(
 
       if (Array.isArray(stagesInRace) && stagesInRace.length > 0) {
         stages.push(...stagesInRace);
-      } else {
+      } else if (quiet) {
         logError("Scrape PCS - Race Stages", "No stages found");
+      } else {
+        recordFailure(run, "Scrape PCS - Race Stages", "No stages found");
       }
     } catch (exception) {
       if (quiet) {
@@ -309,7 +313,7 @@ export async function collectRace(
     logOut("Scrape PCS - Race Startlist", `${year} ${racePcsID}`);
     let raceStartlist;
     try {
-      raceStartlist = await scrapeRaceStartList(
+      raceStartlist = await scrapeStartListFn(
         racePcsID,
         year,
         raceStartDate,
@@ -351,8 +355,10 @@ export async function collectRace(
           });
         }
       }
-    } else {
+    } else if (quiet) {
       logError("Scrape PCS - Race Startlist", "No startlist found");
+    } else {
+      recordFailure(run, "Scrape PCS - Race Startlist", "No startlist found");
     }
   } else {
     logOut("Main", "[FEATURE DISABLED] Startlist", "warn");
@@ -487,22 +493,15 @@ async function collectRacesBatch(models, racesList, options) {
 
     logOut("Main", `${logPrefix}: ${race.year} ${race.raceName}`);
 
+    let raceDetails;
     try {
-      const raceDetails = await collectRace(
+      raceDetails = await collectRace(
         race.racePcsID,
         race.year,
         race.startDate,
         race.endDate,
         quiet,
         run,
-      );
-      await updateRace(
-        raceDetails,
-        raceStages,
-        raceRiders,
-        riders,
-        teams,
-        quiet,
       );
     } catch (error) {
       const message = `Failed to collect race details for ${race.raceName}`;
@@ -513,6 +512,25 @@ async function collectRacesBatch(models, racesList, options) {
       } else {
         recordFailure(run, "Scrape PCS", message, error);
       }
+      continue;
+    }
+
+    try {
+      await updateRace(
+        raceDetails,
+        raceStages,
+        raceRiders,
+        riders,
+        teams,
+        quiet,
+      );
+    } catch (error) {
+      recordFailure(
+        run,
+        "Scrape PCS",
+        `Failed to persist race details for ${race.raceName}`,
+        error,
+      );
     }
   }
 }
@@ -699,7 +717,7 @@ async function updateStageResults(
       continue;
     }
     const [race] = stage.split(":");
-    const raceRecord = models.races.raceUID?.(race);
+    const raceRecord = models.races.raceUID?.(stageDetails.raceUID);
     const raceEndDate = raceRecord?.endDate ?? stageDetails.date;
 
     logOut(
@@ -714,7 +732,11 @@ async function updateStageResults(
         raceEndDate,
       });
       if (!stageResults) {
-        logOut("Main", `Scrape Stage Results: No results found for ${stage}`);
+        recordFailure(
+          run,
+          "Main",
+          `Scrape Stage Results: Empty or invalid response for ${stage}`,
+        );
         continue;
       }
       if (DEBUG_MEMORY) logMemoryUsage(`After-Scrape-${stage}`);
@@ -940,6 +962,15 @@ async function main(dependencies = {}) {
     }
 
     if (!writeTerminalHeartbeat(heartbeat, "completed", run)) {
+      // Still publish the failed state so /health does not keep an older
+      // completed heartbeat when the completion write fails.
+      try {
+        if (heartbeat("failed") === false) {
+          logError("Scraper", "Failed to write failed heartbeat");
+        }
+      } catch (error) {
+        logError("Scraper", "Failed to write failed heartbeat", error);
+      }
       return { failed: true, failures: run.failures };
     }
     return { failed: false, failures: 0 };

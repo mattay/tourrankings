@@ -3,7 +3,8 @@ import { logError, logOut } from "@utils/logging";
 import { formatDate } from "@utils/string";
 import { buildUrl, urlSections } from "@utils/url";
 import { htmlDOM } from "@scrappers/html/domParser";
-import { fetchHtmlWithCache } from "@scrappers/html/fetch";
+import { getCacheTtl } from "@scrappers/html";
+import { fetchHtmlWithCache, HttpForbiddenError } from "@scrappers/html/fetch";
 import { CONFIG } from "@scrappers/html/config";
 import { sleep } from "@utils/utils";
 
@@ -27,6 +28,7 @@ import { sleep } from "@utils/utils";
  * Collects World Tour races for a given year
  * @param {Races} races - The Races collection to update
  * @param {number} year - The year of the races to collect
+ * @throws {Error} If scraping, parsing, or persisting the calendar fails
  */
 export async function collectWorldTourRaces(races, year) {
   const filter = {
@@ -53,11 +55,7 @@ export async function collectWorldTourRaces(races, year) {
       `  ${row.raceClass}\t${row.startDate} - ${row.endDate} \t${row.raceName}`,
     );
   }
-  try {
-    await races.update(tableRows);
-  } catch (error) {
-    logError("Scrape PCS - Races", "Failed to update races", error);
-  }
+  await races.update(tableRows);
 }
 
 /**
@@ -167,6 +165,7 @@ function cleanRaceRecord(
  * @param {string} htmlContent - The HTML content to parse
  * @param {number} year - The year of the races being scraped
  * @returns {Array<RaceRecord>} Array of cleaned race records
+ * @throws {Error} When the races table is missing or the HTML cannot be parsed
  */
 export function extractRacesFromHtml(htmlContent, year) {
   try {
@@ -174,11 +173,14 @@ export function extractRacesFromHtml(htmlContent, year) {
     const tableRows = Array.from(
       page.querySelectorAll(".content table tbody tr"),
     );
+    if (tableRows.length === 0) {
+      throw new Error("No races table found on the calendar page");
+    }
     const rawData = extractRawRaceData(tableRows, year);
     return processRaceRecords(rawData);
   } catch (exception) {
     logError("Scrape PCS - Races", "Failed to parse HTML", exception);
-    return [];
+    throw exception;
   }
 }
 
@@ -209,11 +211,14 @@ function processRaceRecords(
  * @param {string} url - The URL to scrape
  * @param {string} cachePattern - The pattern to use for caching
  * @param {number} year - The year of the races being scraped
- * @returns {Promise<Array<RaceRecord>|null>} Array of cleaned race records or null if an error occurs
+ * @returns {Promise<Array<RaceRecord>>} Array of cleaned race records
+ * @throws {Error} When fetching or parsing the calendar fails
  */
 export async function scrapeRaces(url, cachePattern, year) {
+  // The calendar changes during the season; only treat past seasons as fixed.
+  const ttl = getCacheTtl(`${year}-01-01`, `${year}-12-31`);
   try {
-    const htmlContent = await fetchHtmlWithCache(url, { cachePattern });
+    const htmlContent = await fetchHtmlWithCache(url, { cachePattern, ttl });
     if (!htmlContent.fromCache) {
       await sleep(CONFIG.wait);
     }
@@ -226,14 +231,21 @@ export async function scrapeRaces(url, cachePattern, year) {
       logError("Scrape PCS - Races", "Empty or invalid HTML response", null, {
         url,
       });
-      return null;
+      throw new Error(`Empty or invalid HTML response for ${url}`);
     }
     return extractRacesFromHtml(htmlContent.html, year);
   } catch (exception) {
-    logError("Scrape PCS - Races", "Failed to scrape races ", exception, {
-      url,
-    });
-
-    return null;
+    if (exception instanceof HttpForbiddenError) {
+      logError(
+        "Scrape PCS - Races",
+        `PCS refused the request (HTTP 403) for '${url}' - races were not updated`,
+        exception,
+      );
+    } else {
+      logError("Scrape PCS - Races", "Failed to scrape races ", exception, {
+        url,
+      });
+    }
+    throw exception;
   }
 }

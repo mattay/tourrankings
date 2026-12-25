@@ -1,7 +1,7 @@
 import { logError } from "@utils/logging";
 import { parseBool, parseNumber } from "@utils/sanity";
 import { createHash } from "crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "fs";
 import { html_beautify } from "js-beautify";
 import { join } from "path";
 
@@ -100,7 +100,8 @@ function getCacheFilePath(cacheKey) {
  * Reads HTML content from cache
  *
  * @param {string} cacheKey - The cache key
- * @param {number} [ttl] - TTL in milliseconds. If provided, checks age and returns null if expired
+ * @param {number} [ttl] - TTL in milliseconds. If provided, checks age and returns null if expired.
+ *   Cache files without a timestamp (written before TTL support) are treated as expired when a TTL is requested.
  * @returns {string|null} The cached HTML content, or null if not found or expired
  */
 export function readFromCache(cacheKey, ttl = null) {
@@ -114,15 +115,13 @@ export function readFromCache(cacheKey, ttl = null) {
   try {
     const content = readFileSync(filePath, "utf-8");
 
-    // Check TTL if provided
     if (ttl !== null) {
       const match = content.match(/<!-- cache:(\d+) -->/);
-      if (match) {
-        const cacheTime = parseInt(match[1], 10);
-        const age = Date.now() - cacheTime;
-        if (age > ttl) {
-          return null; // Cache expired
-        }
+      const cacheTime = match ? parseInt(match[1], 10) : NaN;
+      // Without a usable timestamp the age is unknown; refresh legacy or
+      // corrupt cache files rather than serving potentially stale results.
+      if (!Number.isFinite(cacheTime) || Date.now() - cacheTime > ttl) {
+        return null; // Cache expired
       }
     }
 
@@ -170,6 +169,26 @@ export function cleanHtml(html) {
   return CACHE_CONFIG.beautify
     ? html_beautify(cleaned, BEAUTIFY_OPTIONS)
     : cleaned;
+}
+
+/**
+ * Removes a cached HTML file.
+ *
+ * @param {string} cacheKey - The cache key
+ * @returns {boolean} True when a cache file was removed
+ */
+export function removeFromCache(cacheKey) {
+  if (!CACHE_CONFIG.enabled) return false;
+  const filePath = getCacheFilePath(cacheKey);
+  if (!existsSync(filePath)) return false;
+
+  try {
+    unlinkSync(filePath);
+    return true;
+  } catch (error) {
+    logError("HTML Cache", `Failed to remove cache file ${filePath}`, error);
+    return false;
+  }
 }
 
 /**

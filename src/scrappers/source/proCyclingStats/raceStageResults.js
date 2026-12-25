@@ -1,4 +1,5 @@
-import { fetchHtmlWithCache } from "@scrappers/html/fetch";
+import { fetchHtmlWithCache, HttpForbiddenError } from "@scrappers/html/fetch";
+import { getCacheTtl, removeFromCache } from "@scrappers/html";
 import { CONFIG } from "@scrappers/html/config";
 import { htmlDOM } from "@scrappers/html/domParser";
 import { sleep } from "@utils/utils";
@@ -688,6 +689,25 @@ export function climbLocation(label) {
 }
 
 /**
+ * Ensures a parsed results table exists before cleanup. Cleanup helpers sort
+ * or reduce the table and would otherwise fail with a TypeError.
+ *
+ * @param {unknown} table - Parsed table to validate
+ * @param {string} label - Human-readable table name for diagnostics
+ * @param {StageDetails} stageDetails - Stage being parsed
+ * @returns {Array<Object>} The validated table
+ * @throws {Error} When the table is missing or not an array
+ */
+function requireResultsTable(table, label, stageDetails) {
+  if (Array.isArray(table)) return table;
+
+  const stage = `${stageDetails?.year ?? "?"} stage ${stageDetails?.stage ?? "?"}`;
+  const message = `Missing or invalid ${label} results table for ${stageDetails?.stageUID ?? stage}`;
+  logError("PCS Stage Results", message, null, { stage });
+  throw new Error(message);
+}
+
+/**
  *
  * @param {Array<Object>} tables - The tables for the race.
  * @param {StageDetails} stageDetails - The details of the stage.
@@ -703,7 +723,11 @@ export function cleanUpStages(tables, stageDetails) {
     };
     if (Object.hasOwn(rankings, "general")) {
       stageRankings[classification] = cleanUpStageTable(
-        rankings["general"],
+        requireResultsTable(
+          rankings["general"],
+          `${classification} general`,
+          stageDetails,
+        ),
         additionalValues,
       );
     }
@@ -724,23 +748,39 @@ export function cleanUpStages(tables, stageDetails) {
       if (classification === "points") {
         stageRankings[`${classification}LocationContest`] =
           cleanUpPointsLocationContestTable(
-            rankings["today"]["results"],
+            requireResultsTable(
+              rankings["today"]["results"],
+              `${classification} today`,
+              stageDetails,
+            ),
             additionalValues,
           );
       } else if (classification === "mountains") {
         stageRankings[`${classification}LocationContest`] =
           cleanUpMountainLocationContestTable(
-            rankings["today"]["results"],
+            requireResultsTable(
+              rankings["today"]["results"],
+              `${classification} today`,
+              stageDetails,
+            ),
             additionalValues,
           );
       } else if (classification === "youth") {
         stageRankings[`${classification}Contest`] = cleanUpYouthContestTable(
-          rankings["today"]["results"],
+          requireResultsTable(
+            rankings["today"]["results"],
+            `${classification} today`,
+            stageDetails,
+          ),
           additionalValues,
         );
       } else if (classification === "teams") {
         stageRankings[`${classification}Contest`] = cleanUpTeamsContestTable(
-          rankings["today"]["results"],
+          requireResultsTable(
+            rankings["today"]["results"],
+            `${classification} today`,
+            stageDetails,
+          ),
           additionalValues,
         );
       }
@@ -842,14 +882,17 @@ function extractTableCellContent(cell) {
  * @param {Element} htmlDOM - The HTML DOM element containing the classification table.
  * @param {StageDetails} stageDetails - The details of the stage.
  * @param {ColumnSchema} [schema] - Schema defining expected column data-code values for validation.
- *   If provided, the table is validated against the schema before extraction; mismatches cause early return.
+ * @param {{ schemaRejected?: boolean }} [state] - Collector set when a table fails schema validation.
  * @returns {Array} An array of classification table data.
  */
-function extractClassificationTable(htmlDOM, stageDetails, schema) {
+function extractClassificationTable(htmlDOM, stageDetails, schema, state = {}) {
   const columns = columnHeader(htmlDOM, DOM_SELECTORS.table.headers);
 
-  // Validate table schema if provided
+  // Validate table schema if provided. A schema mismatch means the source
+  // structure is not recognised — record it so callers can distinguish a
+  // parsing failure from a stage whose results are merely unpublished.
   if (schema && !validateTableSchema(columns, schema)) {
+    state.schemaRejected = true;
     logOut(
       "PCS Stage Results",
       "Schema validation failed; skipping table extraction for this section.",
@@ -943,6 +986,7 @@ function extractClassificationTable(htmlDOM, stageDetails, schema) {
  * @param {Array} classificationsList - An array of classification names.
  * @param {StageDetails} stageDetails - Details about the stage.
  * @param {string} selector - The CSS selector for the table element.
+ * @param {{ schemaRejected?: boolean }} [state] - Collector for schema validation failures.
  * @returns {Object} An object containing classification results.
  */
 export function classificationResults(
@@ -950,6 +994,7 @@ export function classificationResults(
   classificationsList,
   stageDetails,
   selector = DOM_SELECTORS.classificationResult,
+  state = {},
 ) {
   if (!["Prologue", "ITT", "TTT", ""].includes(stageDetails.stageType)) {
     logOut(
@@ -1002,6 +1047,7 @@ export function classificationResults(
             generalTable,
             stageDetails,
             EXPECTED_COLUMN_SCHEMAS[classification]?.general,
+            state,
           );
       } else {
         logOut(
@@ -1077,6 +1123,7 @@ export function classificationResults(
             table,
             stageDetails,
             EXPECTED_COLUMN_SCHEMAS[classification]?.today,
+            state,
           );
 
           for (let i = 0; i < tableData.length; i++) {
@@ -1167,11 +1214,46 @@ export function extractStageClassificationResultsFromHTML(
 
   // Collect Tabs Listed -> Make no assumptions about tab structure
   const classificationList = getClassificationsFromTabs(pageDOM);
+  const parseState = { schemaRejected: false };
   const stageClassificationResults = classificationResults(
     pageDOM,
     classificationList,
     stageDetails,
+    DOM_SELECTORS.classificationResult,
+    parseState,
   );
+
+  // A valid stage page must contain at least one populated general table.
+  // TTT results are not parsed by this module, so skip that check for them.
+  if (stageDetails.stageType !== "TTT") {
+    const hasResults = Object.values(stageClassificationResults).some(
+      (rankings) =>
+        Array.isArray(rankings.general) && rankings.general.length > 0,
+    );
+    if (!hasResults) {
+      const stage = `${stageDetails?.year ?? "?"} stage ${stageDetails?.stage ?? "?"}`;
+      // Only a recognised stage page with unpublished results is pending.
+      // Missing tabs or schema-rejected tables are parsing failures.
+      const recognisedStagePage =
+        classificationList.length > 0 &&
+        pageDOM.querySelectorAll(DOM_SELECTORS.classificationResult).length > 0;
+      if (!recognisedStagePage) {
+        const message = `Unrecognised stage page for ${stageDetails?.stageUID ?? stage} - missing classification tabs or result containers`;
+        logError("PCS Stage Results", message, null, { stage });
+        throw new Error(message);
+      }
+      if (parseState.schemaRejected) {
+        const message = `Schema mismatch in stage results for ${stageDetails?.stageUID ?? stage} - source structure not recognised`;
+        logError("PCS Stage Results", message, null, { stage });
+        throw new Error(message);
+      }
+      const message = `No results table found for ${stageDetails?.stageUID ?? stage} - the stage may not have results yet`;
+      const error = new Error(message);
+      error.code = "PENDING_RESULTS";
+      logError("PCS Stage Results", message, null, { stage });
+      throw error;
+    }
+  }
 
   const results = cleanUpStages(stageClassificationResults, stageDetails);
 
@@ -1179,25 +1261,58 @@ export function extractStageClassificationResultsFromHTML(
 }
 
 /**
+ * Derives the HTML cache TTL from the stage date and the race end date.
+ * Stages in an ongoing race get the short TTL; once the race is over its
+ * grace period the results are final and get the long TTL.
+ *
+ * @param {StageDetails} stageDetails - Stage being scraped
+ * @param {{ raceEndDate?: string|null }} [options] - Race context for TTL calculation
+ * @returns {number} TTL in milliseconds
+ */
+function getStageResultsTtl(stageDetails, options = {}) {
+  const stageDate = stageDetails?.date ?? null;
+  return getCacheTtl(stageDate, options.raceEndDate ?? stageDate);
+}
+
+/**
+ * Resolves the owning race's end date for cache TTL calculation.
+ *
+ * @param {{ raceUID?: Function }} races - Races model
+ * @param {StageDetails} stageDetails - Stage being scraped
+ * @returns {string|null} Race end date or null when unavailable
+ */
+export function resolveRaceEndDate(races, stageDetails) {
+  const raceUID = stageDetails?.raceUID;
+  if (!raceUID) return null;
+  return races?.raceUID?.(raceUID)?.endDate ?? null;
+}
+
+/**
  * Scrape race stage results from ProCyclingStats
  * @param {string} race - Race name
  * @param {StageDetails} stageDetails - Stage details
- * @returns {Promise<StageResults|null>} Stage results or null on empty/invalid HTML
- * @throws {Error} Throws if network or parsing fails
+ * @param {{ forceRefresh?: boolean, raceEndDate?: string|null }} [options] - Options for the scrape
+ * @returns {Promise<StageResults>} Stage results
+ * @throws {Error} Throws if the response is empty, results are missing or network/parsing fails
  */
-export async function scrapeRaceStageResults(race, stageDetails) {
+export async function scrapeRaceStageResults(race, stageDetails, options = {}) {
   const urlStage =
     stageDetails.stage === 0 ? "prologue" : `stage-${stageDetails.stage}`;
   const url = `https://www.procyclingstats.com/race/${race}/${stageDetails.year}/${urlStage}`;
   const cachePattern = `${race}-${stageDetails.year}-${urlStage}`;
+  const ttl = getStageResultsTtl(stageDetails, options);
 
   try {
-    const htmlContent = await fetchHtmlWithCache(url, { cachePattern });
+    const htmlContent = await fetchHtmlWithCache(url, {
+      cachePattern,
+      ttl,
+      forceRefresh: options.forceRefresh,
+    });
     if (!htmlContent.fromCache) {
       await sleep(CONFIG.wait);
     }
 
-    if (!htmlContent?.html || htmlContent.html === "") {
+    if (!htmlContent?.html || htmlContent.html.trim() === "") {
       logError(
         "Scrape PCS - Stage Results",
         "Empty or invalid HTML response",
@@ -1205,15 +1320,30 @@ export async function scrapeRaceStageResults(race, stageDetails) {
         { url },
       );
 
-      return null;
+      throw new Error(`Empty or invalid HTML response for ${url}`);
     }
 
-    return extractStageClassificationResultsFromHTML(
-      htmlContent.html,
-      stageDetails,
-    );
+    try {
+      return extractStageClassificationResultsFromHTML(
+        htmlContent.html,
+        stageDetails,
+      );
+    } catch (error) {
+      if (error?.code === "PENDING_RESULTS") {
+        removeFromCache(htmlContent.cacheKey);
+      }
+      throw error;
+    }
   } catch (exception) {
-    logError("PCS Stage Results", `Failed to process '${url}'`, exception);
+    if (exception instanceof HttpForbiddenError) {
+      logError(
+        "PCS Stage Results",
+        `PCS refused the request (HTTP 403) for '${url}' - stage results were not updated`,
+        exception,
+      );
+    } else {
+      logError("PCS Stage Results", `Failed to process '${url}'`, exception);
+    }
     throw exception;
   }
 }

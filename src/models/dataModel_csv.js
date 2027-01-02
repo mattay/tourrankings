@@ -16,6 +16,13 @@ class CSVdataModel {
   rows = [];
 
   /**
+   * Field names whose empty incoming values keep the stored value on upsert.
+   * Subclasses can override this for genuinely enriched columns.
+   * @type {string[]}
+   */
+  preserveEmptyFields = [];
+
+  /**
    * Represents a data handler for a CSV file with indexed columns.
    *
    * @param {string} filePath - Path to the CSV file.
@@ -26,6 +33,7 @@ class CSVdataModel {
    * @property {string[]} csvHeaders - List of CSV column headers expected in the file.
    * @property {Array.<Array.<string>>} sortOrder - Array of [column, direction] pairs for sorting.
    * @property {Object.<string, string>} fieldTypes - Object mapping field names to their expected types.
+   * @property {string[]} preserveEmptyFields - Fields whose empty incoming values keep stored values.
    */
   constructor(filePath, indexOn, fieldTypes = {}) {
     this.filePath = path.resolve(filePath);
@@ -245,20 +253,19 @@ class CSVdataModel {
         const rowData = columns.map((column) => row[column]).join(",");
         csvContent += `${rowData}\n`;
       });
+      const tempPath = `${this.filePath}.tmp`;
       try {
-        fs.writeFileSync(this.filePath, csvContent, "utf8");
-        // logOut(
-        //   this.constructor.name,
-        //   `Wrote to ${this.filePath} ${fs.existsSync(this.filePath)}`,
-        //   "debug",
-        // );
+        fs.writeFileSync(tempPath, csvContent, "utf8");
+        fs.renameSync(tempPath, this.filePath);
       } catch (error) {
+        if (fs.existsSync(tempPath)) fs.rmSync(tempPath, { force: true });
         logError(
           this.constructor.name,
           `Failed to write to ${this.filePath}`,
           error,
         );
         reject(error);
+        return;
       }
       resolve();
     });
@@ -283,17 +290,46 @@ class CSVdataModel {
   }
 
   /**
-   * Compares two lists of objects and returns entries in list B that do not exist in list A based on specified keys.
-   * @param {Array<Object>} updates - The first list of objects.
-   * @returns {Array<Object>} The list of new entries in list B that do not exist in list A.
+   * Merges validated records into the model rows using the configured index keys.
+   * An existing key takes every incoming value, including empty ones, except fields
+   * declared in preserveEmptyFields, which keep their stored value when the incoming
+   * value is empty. A new key is appended. When several records share a key, the last
+   * one wins.
+   * @param {Array<Object>} updates - Validated records to merge.
+   * @returns {void}
    */
-  #newEntries(updates) {
+  #upsertRows(updates) {
     // Helper function to create a key string from the specified keys
-    const createKey = (item) => this.indexOn.map((key) => item[key]).join("|");
-    // Create a set of keys from list A for quick lookup
-    const indexed = new Set(this.rows.map(createKey));
-    // Filter list B to find entries not present in setA
-    return updates.filter((record) => !indexed.has(createKey(record)));
+    // Encode each index value separately so tuples cannot collide across the
+    // delimiter (["a|b", "c"] and ["a", "b|c"]). String() preserves the
+    // existing equivalence between numeric and string values.
+    const createKey = (item) =>
+      JSON.stringify(this.indexOn.map((key) => String(item[key])));
+    const index = new Map(
+      this.rows.map((row, position) => [createKey(row), position]),
+    );
+    const isEmpty = (value) =>
+      value === "" || value === null || value === undefined;
+    const preserved = new Set(
+      this.preserveEmptyFields.map((field) => toCamelCase(field)),
+    );
+
+    updates.forEach((record) => {
+      const key = createKey(record);
+      const position = index.get(key);
+      if (position === undefined) {
+        index.set(key, this.rows.length);
+        this.rows.push(record);
+      } else {
+        const merged = { ...this.rows[position] };
+        Object.entries(record).forEach(([field, value]) => {
+          if (!isEmpty(value) || !preserved.has(field)) {
+            merged[field] = value;
+          }
+        });
+        this.rows[position] = merged;
+      }
+    });
   }
 
   /**
@@ -322,7 +358,7 @@ class CSVdataModel {
       }
     });
 
-    this.rows = [...this.rows, ...this.#newEntries(validated)];
+    this.#upsertRows(validated);
     this.sortRows();
     const writePromise = this.write();
 

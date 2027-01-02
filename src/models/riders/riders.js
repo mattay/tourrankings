@@ -16,6 +16,12 @@ export class Riders extends CSVdataModel {
   /** @type {RiderModel[]} */
   rows = [];
 
+  /**
+   * Enriched rider fields are retained when a startlist feed supplies them empty.
+   * @type {string[]}
+   */
+  preserveEmptyFields = ["nationality", "dateOfBirth"];
+
   constructor() {
     const fieldTypes = {};
     super(`${getDataDir()}/riders.csv`, ["Rider Pcs Id"], fieldTypes);

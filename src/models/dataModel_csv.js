@@ -5,6 +5,11 @@ import { toCamelCase } from "@utils/string";
 import { logError, logOut } from "@utils/logging";
 import { dirname } from "path";
 
+function csvField(value) {
+  const text = String(value ?? "");
+  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+}
+
 /**
  * Generic data model for managing CSV file data.
  *
@@ -184,7 +189,7 @@ class CSVdataModel {
           `Creating database ${this.filePath}`,
           "warn",
         );
-        
+
         // Ensure parent directory exists (handles symlinks and real directories)
         const dir = dirname(this.filePath);
         try {
@@ -199,7 +204,7 @@ class CSVdataModel {
             throw err;
           }
         }
-        
+
         this.#writeToCSV();
       }
 
@@ -238,11 +243,13 @@ class CSVdataModel {
    */
   async #writeToCSV() {
     return new Promise((resolve, reject) => {
-      let csvContent = `${this.csvHeaders.join(",")}\n`;
+      let csvContent = `${this.csvHeaders.map(csvField).join(",")}\n`;
 
       const columns = this.csvHeaders.map(toCamelCase);
       this.rows.forEach((row) => {
-        const rowData = columns.map((column) => row[column]).join(",");
+        const rowData = columns
+          .map((column) => csvField(row[column]))
+          .join(",");
         csvContent += `${rowData}\n`;
       });
       try {
